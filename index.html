@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- connect-src 'self': приложение не может отправить записи на чужой сервер. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>MyPay</title>
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#fbdcc9">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MyPay">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/icon-180.png">
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./app.js"></script>
+</head>
+<body>
+<main id="view"></main>
+<div id="toast" role="status" hidden></div>
+<div id="dock">
+  <nav id="tabs" aria-label="Разделы"></nav>
+  <button id="plus" data-act="add" aria-label="Добавить расход"></button>
+</div>
+
+<dialog id="entry" aria-labelledby="entry-title">
+  <form id="entry-form" method="dialog" novalidate autocomplete="off">
+    <header class="bar">
+      <button type="button" class="pill" data-act="close">Отмена</button>
+      <h2 id="entry-title" tabindex="-1">Новый расход</h2>
+      <button type="submit" class="pill main" id="entry-save">Записать</button>
+    </header>
+    <div class="sheet-body">
+      <fieldset><legend class="sr">Тип записи</legend><div class="segment" id="f-kinds"></div></fieldset>
+      <label class="amount">
+        <span class="sr">Сумма</span>
+        <input id="f-amount" inputmode="decimal" placeholder="0" maxlength="14" aria-describedby="entry-error">
+        <span id="f-currency" aria-hidden="true"></span>
+      </label>
+      <p id="entry-error" class="error" role="alert"></p>
+      <fieldset><legend class="sr">Валюта</legend><div class="segment" id="f-currencies"></div></fieldset>
+      <fieldset><legend class="sr">Категория</legend><div class="tiles" id="f-cats"></div></fieldset>
+      <p class="hint" id="f-hint" hidden></p>
+      <div class="group">
+        <label class="row"><span>Дата</span><input type="date" id="f-date" required></label>
+        <label class="row"><span>Заметка</span><input id="f-note" maxlength="120" placeholder="Необязательно" enterkeyhint="done"></label>
+      </div>
+      <button type="button" class="danger" id="entry-delete" data-act="delete">Удалить расход</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settings" aria-labelledby="settings-title">
+  <header class="bar">
+    <span></span>
+    <h2 id="settings-title">Настройки</h2>
+    <button type="button" class="pill main" data-act="close">Готово</button>
+  </header>
+  <div class="sheet-body">
+    <div class="group">
+      <label class="row"><span>Валюта</span><select id="s-currency" data-currency></select></label>
+      <label class="row"><span id="s-limit-name">Лимит на месяц</span><input id="s-limit" inputmode="decimal" placeholder="Без лимита" maxlength="14" aria-describedby="s-error"></label>
+    </div>
+    <p id="s-error" class="error" role="alert"></p>
+    <p class="hint">У каждой валюты свои записи и свой лимит. Суммы не пересчитываются.</p>
+    <h3>Резервная копия</h3>
+    <div class="group">
+      <button type="button" class="row link" data-act="backup">Сохранить копию</button>
+      <label class="row link">Восстановить из копии<input type="file" id="s-restore" class="sr" accept=".json,application/json"></label>
+      <button type="button" class="row link" data-act="csv">Выгрузить таблицу CSV</button>
+    </div>
+    <p class="hint" id="s-backup"></p>
+    <button type="button" class="danger" data-act="wipe">Удалить все данные</button>
+  </div>
+</dialog>
+</body>
+</html>

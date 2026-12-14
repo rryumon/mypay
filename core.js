@@ -1,0 +1,143 @@
+// Чистая логика без DOM: суммы в копейках (целые числа), даты строками ГГГГ-ММ-ДД по местному времени.
+export const CATS = [
+  { id: 'food', name: 'Продукты', icon: 'shopping-cart' },
+  { id: 'cafe', name: 'Кафе', icon: 'fork-knife' },
+  { id: 'move', name: 'Транспорт', icon: 'bus' },
+  { id: 'home', name: 'Дом', icon: 'house' },
+  { id: 'health', name: 'Здоровье', icon: 'heartbeat' },
+  { id: 'shop', name: 'Покупки', icon: 'handbag' },
+  { id: 'fun', name: 'Досуг', icon: 'ticket' },
+  { id: 'other', name: 'Другое', icon: 'dots-three-circle' },
+];
+// Доход отличается от расхода только категорией, поэтому старые записи и копии читаются без изменений.
+export const INCOME = [
+  { id: 'salary', name: 'Зарплата', icon: 'briefcase' },
+  { id: 'side', name: 'Подработка', icon: 'laptop' },
+  { id: 'gift', name: 'Подарки', icon: 'gift' },
+  { id: 'income', name: 'Другое', icon: 'hand-coins' },
+];
+const ALL = [...CATS, ...INCOME];
+export const catOf = (id) => ALL.find((c) => c.id === id);
+export const isIncome = (e) => INCOME.some((c) => c.id === e.cat);
+export const expenses = (entries) => entries.filter((e) => !isIncome(e));
+export const incomes = (entries) => entries.filter(isIncome);
+// Остаток доходов: все доходы минус расходы с даты первого дохода (более ранние расходы оплачены не из них).
+export function balance(entries) {
+  const got = incomes(entries);
+  if (!got.length) return null;
+  const from = got.reduce((m, e) => (e.date < m ? e.date : m), got[0].date);
+  return { from, left: sum(got) - sum(expenses(entries).filter((e) => e.date >= from)) };
+}
+export const CURRENCIES = [
+  { id: 'UAH', name: 'Гривна', where: 'в гривнах' },
+  { id: 'USD', name: 'Доллар', where: 'в долларах' },
+  { id: 'EUR', name: 'Евро', where: 'в евро' },
+];
+const isCurrency = (id) => CURRENCIES.some((x) => x.id === id);
+
+const pad = (n) => String(n).padStart(2, '0');
+export const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const toDate = (iso) => { const [y, m, d = 1] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
+export const shiftMonth = (month, by) => { const d = toDate(month); d.setMonth(d.getMonth() + by); return isoDate(d).slice(0, 7); };
+export const daysInMonth = (month) => { const [y, m] = month.split('-').map(Number); return new Date(y, m, 0).getDate(); };
+
+export function parseAmount(text) {
+  const t = String(text).replace(/\s/g, '').replace(',', '.');
+  if (!/^\d{1,9}(\.\d{0,2})?$/.test(t)) return null;
+  return Math.round(Number(t) * 100) || null;
+}
+
+// Текст из «Команд» iPhone: первая строка «12,34 €» (вид зависит от региона), вторая: магазин.
+const SIGNS = { '': null, '€': 'EUR', EUR: 'EUR', $: 'USD', US$: 'USD', USD: 'USD', '₴': 'UAH', UAH: 'UAH', ГРН: 'UAH', 'ГРН.': 'UAH' };
+export function parsePayment(text) {
+  const [first = '', second = ''] = String(text).trim().split(/\r?\n/, 2);
+  const m = /^([^\d]*)(\d[\d\s.,'’]*)([^\d]*)$/.exec(first.slice(0, 40));
+  if (!m) return null;
+  const sign = (m[1] + m[3]).replace(/[\s\u2212-]/g, '').toUpperCase();
+  if (!Object.hasOwn(SIGNS, sign)) return { unknown: sign };
+  const digits = m[2].replace(/[\s'’]/g, '');
+  const cents = /[.,](\d{1,2})$/.exec(digits); // «1.234» это тысяча, «1,23» это копейки
+  const amount = parseAmount(digits.slice(0, cents ? cents.index : undefined).replace(/[.,]/g, '') + (cents ? `.${cents[1]}` : ''));
+  return amount && { amount, currency: SIGNS[sign], note: second.trim().slice(0, 120) };
+}
+
+// Слова магазина без номеров и знаков: «SILPO 123, KYIV» даёт silpo kyiv.
+const words = (s) => String(s).toLowerCase().match(/\p{L}{2,}/gu) ?? [];
+// Категория прошлой траты в этом магазине: больше совпавших первых слов, при равенстве самая свежая.
+export function rememberCat(entries, note) {
+  const want = words(note);
+  let best = { n: 0, ts: -1, cat: '' };
+  for (const e of expenses(entries)) {
+    const have = words(e.note);
+    let n = 0;
+    while (n < want.length && want[n] === have[n]) n++;
+    if (n > best.n || (n && n === best.n && e.ts > best.ts)) best = { n, ts: e.ts, cat: e.cat };
+  }
+  return best.cat;
+}
+
+export const sum = (entries) => entries.reduce((s, e) => s + e.amount, 0);
+export const sortEntries = (entries) => [...entries].sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
+export const ofMonth = (entries, month, uptoDay = 31) =>
+  entries.filter((e) => e.date.startsWith(month) && Number(e.date.slice(8)) <= uptoDay);
+
+export function byDay(entries, month) {
+  const days = Array(daysInMonth(month)).fill(0);
+  for (const e of ofMonth(entries, month)) days[Number(e.date.slice(8)) - 1] += e.amount;
+  return days;
+}
+
+export function byCategory(entries) {
+  return ALL.map((c) => ({ ...c, total: sum(entries.filter((e) => e.cat === c.id)) }))
+    .filter((c) => c.total > 0)
+    .sort((a, b) => b.total - a.total);
+}
+
+// Файл копии мог быть изменён, поэтому каждая запись проверяется.
+// В старых записях валюты нет: для них берётся валюта из настроек того же файла.
+export function cleanEntry(raw, currency = 'UAH') {
+  if (!raw || typeof raw !== 'object') return null;
+  const { id, amount, cat, date, note, ts } = raw;
+  if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) return null;
+  if (!Number.isSafeInteger(amount) || amount <= 0) return null;
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || isoDate(toDate(date)) !== date) return null;
+  return {
+    id, amount, date,
+    currency: isCurrency(raw.currency) ? raw.currency : currency,
+    cat: catOf(cat) ? cat : 'other',
+    note: typeof note === 'string' ? note.slice(0, 120) : '',
+    ts: Number.isFinite(ts) ? ts : 0,
+  };
+}
+
+export function cleanSettings(raw) {
+  const currency = isCurrency(raw?.currency) ? raw.currency : 'UAH';
+  const limits = raw?.limits ?? { [currency]: raw?.limit }; // раньше лимит был один
+  return {
+    currency,
+    limits: Object.fromEntries(CURRENCIES.map(({ id }) => [id, Number.isSafeInteger(limits[id]) && limits[id] > 0 ? limits[id] : 0])),
+    backupAt: Number.isFinite(raw?.backupAt) ? raw.backupAt : 0,
+  };
+}
+
+// Восстановление только добавляет: записи, которые уже есть в телефоне, не меняются.
+export function mergeEntries(current, incoming, currency) {
+  const ids = new Set(current.map((e) => e.id));
+  const added = [];
+  let rejected = 0;
+  for (const raw of incoming) {
+    const e = cleanEntry(raw, currency);
+    if (!e) rejected++;
+    else if (!ids.has(e.id)) { ids.add(e.id); added.push(e); }
+  }
+  return { entries: [...current, ...added], added: added.length, rejected };
+}
+
+export function toCsv(entries) {
+  const q = (s) => `"${String(s).replace(/"/g, '""')}"`;
+  const rows = sortEntries(entries).map((e) => [
+    e.date, isIncome(e) ? 'Доход' : 'Расход', (e.amount / 100).toFixed(2).replace('.', ','), e.currency,
+    q(catOf(e.cat).name), q(e.note),
+  ].join(';'));
+  return '﻿' + ['Дата;Тип;Сумма;Валюта;Категория;Заметка', ...rows].join('\r\n');
+}
