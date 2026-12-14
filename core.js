@@ -110,14 +110,88 @@ export function cleanEntry(raw, currency = 'UAH') {
   };
 }
 
+const cents = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
+
 export function cleanSettings(raw) {
   const currency = isCurrency(raw?.currency) ? raw.currency : 'UAH';
   const limits = raw?.limits ?? { [currency]: raw?.limit }; // раньше лимит был один
+  const catLimits = raw?.catLimits ?? {};
   return {
     currency,
-    limits: Object.fromEntries(CURRENCIES.map(({ id }) => [id, Number.isSafeInteger(limits[id]) && limits[id] > 0 ? limits[id] : 0])),
+    limits: Object.fromEntries(CURRENCIES.map(({ id }) => [id, cents(limits[id])])),
+    // Лимиты категорий: { UAH: { cafe: 300000 } }, только для расходных категорий.
+    catLimits: Object.fromEntries(CURRENCIES.map(({ id }) => [id, Object.fromEntries(CATS
+      .map((x) => [x.id, cents(catLimits[id]?.[x.id])]).filter(([, v]) => v))])),
     backupAt: Number.isFinite(raw?.backupAt) ? raw.backupAt : 0,
   };
+}
+
+// ---------- подписки ----------
+// Подписка: { id, name, amount, currency, cat, day 1-31, active, done: 'ГГГГ-ММ' последний месяц, за который расход уже создан }.
+export const chargeDate = (month, day) => `${month}-${pad(Math.min(day, daysInMonth(month)))}`;
+// С какого месяца считать: прошедшее в этом месяце списание пропускается, сегодняшнее и будущие создаются.
+export const startDone = (day, todayIso) => {
+  const m = todayIso.slice(0, 7);
+  return chargeDate(m, day) < todayIso ? m : shiftMonth(m, -1);
+};
+
+export function cleanSub(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const { id, name, amount, cat, day, done } = raw;
+  if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) return null;
+  if (!cents(amount) || !Number.isInteger(day) || day < 1 || day > 31) return null;
+  if (typeof done !== 'string' || !/^\d{4}-\d{2}$/.test(done)) return null;
+  return {
+    id, amount, day, done,
+    name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 60) : 'Подписка',
+    currency: isCurrency(raw.currency) ? raw.currency : 'UAH',
+    cat: CATS.some((x) => x.id === cat) ? cat : 'other',
+    active: raw.active !== false,
+  };
+}
+
+// Расходы за пропущенные списания по сегодняшний день. id записи стабилен: подписка-месяц.
+export function chargeSubs(subs, todayIso, now = Date.now()) {
+  const made = [];
+  const next = subs.map((s) => {
+    if (!s.active) return s;
+    let done = s.done;
+    for (let m = shiftMonth(done, 1); chargeDate(m, s.day) <= todayIso; m = shiftMonth(m, 1)) {
+      made.push({ id: `${s.id}-${m}`, amount: s.amount, currency: s.currency, cat: s.cat, date: chargeDate(m, s.day), note: s.name, ts: now });
+      done = m;
+    }
+    return done === s.done ? s : { ...s, done };
+  });
+  return { subs: next, entries: made };
+}
+
+export const nextCharge = (s) => chargeDate(shiftMonth(s.done, 1), s.day);
+const addDays = (iso, n) => { const d = toDate(iso); d.setDate(d.getDate() + n); return isoDate(d); };
+// Списания в ближайшие days дней, по дате.
+export const upcoming = (subs, todayIso, days = 7) => subs
+  .filter((s) => s.active && nextCharge(s) > todayIso && nextCharge(s) <= addDays(todayIso, days))
+  .sort((a, b) => nextCharge(a).localeCompare(nextCharge(b)));
+
+// Прогноз трат за месяц: темп обычных расходов плюс подписки месяца точно. С 3-го числа, раньше темп шумный.
+export function forecast(monthExpenses, subs, todayIso) {
+  const day = Number(todayIso.slice(8));
+  if (day < 3) return null;
+  const month = todayIso.slice(0, 7);
+  const fromSub = (e) => subs.some((s) => e.id === `${s.id}-${month}`);
+  const plain = sum(monthExpenses.filter((e) => !fromSub(e)));
+  const charged = sum(monthExpenses.filter(fromSub));
+  const pending = sum(subs.filter((s) => s.active && nextCharge(s) > todayIso && nextCharge(s).startsWith(month)));
+  return Math.round(plain / day * daysInMonth(month)) + charged + pending;
+}
+
+// Поиск по заметке, категории и сумме: «250» находит 250 и 250,50, «250,5» только 250,50.
+export function search(entries, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const num = /^\d{1,9}([.,]\d{1,2})?$/.test(q) ? parseAmount(q) : null;
+  const exact = /[.,]/.test(q);
+  return entries.filter((e) => e.note.toLowerCase().includes(q) || catOf(e.cat).name.toLowerCase().includes(q)
+    || (num !== null && (exact ? e.amount === num : Math.floor(e.amount / 100) === num / 100)));
 }
 
 // Восстановление только добавляет: записи, которые уже есть в телефоне, не меняются.

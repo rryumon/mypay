@@ -111,7 +111,7 @@ h2 + .card { margin-top: 0; }
 #chart line { stroke: var(--line); } #chart text { font-size: 11px; fill: var(--sec); }
 
 #dock { position: fixed; z-index: 2; left: 20px; right: 20px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: 520px; margin: auto; display: flex; gap: 10px; align-items: center; }
-#tabs { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); padding: 4px; border-radius: 34px;
+#tabs { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); padding: 4px; border-radius: 34px;
   background: rgba(255,245,238,.84); -webkit-backdrop-filter: blur(20px) saturate(170%); backdrop-filter: blur(20px) saturate(170%);
   box-shadow: var(--shadow); }
 #tabs button { min-height: 54px; border-radius: 30px; padding: 4px; display: grid; justify-items: center; align-content: center; gap: 2px; font-size: max(11px, .65rem); font-weight: 500; }
@@ -157,3 +157,10 @@ dialog::backdrop { background: rgba(50,26,12,.45); }
 
 @media (prefers-reduced-motion: reduce) { *, dialog { transition: none !important; } .hero::before, .hero::after { animation: none; } }
 @media (prefers-reduced-transparency: reduce) { #tabs { background: var(--card); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+
+.hero-fore { margin: 6px 0 16px; font-size: .9rem; text-shadow: 0 1px 6px rgba(3,30,22,.6); }
+.share.over .fill { fill: var(--red); } .sum small.bad { color: var(--red); }
+.search { display: block; width: 100%; min-height: 44px; margin: 14px 0 4px; padding: 0 16px; border: 0; border-radius: 22px; background: var(--card); color: inherit; font: inherit; font-size: max(16px, 1rem); }
+.search:focus-visible { outline: 3px solid rgba(10,90,66,.28); outline-offset: 0; }
+.search::placeholder { color: var(--sec); }
+.row input[type="checkbox"] { flex: none; width: 24px; height: 24px; min-height: 0; margin-left: auto; accent-color: var(--green); }

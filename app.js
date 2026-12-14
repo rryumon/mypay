@@ -11,6 +11,8 @@ let state = load();
 let tab = 'today';
 let month = today().slice(0, 7);
 let editing = null;
+let editingSub = null;
+let query = '';
 
 // ---------- хранение ----------
 function load() {
@@ -25,8 +27,10 @@ function load() {
     data = {};
   }
   const settings = c.cleanSettings(data.settings);
-  return { entries: c.mergeEntries([], data.entries ?? [], settings.currency).entries, settings };
+  return { entries: c.mergeEntries([], data.entries ?? [], settings.currency).entries, settings, subs: cleanSubs(data.subs) };
 }
+
+function cleanSubs(list) { return (Array.isArray(list) ? list : []).map(c.cleanSub).filter(Boolean); }
 
 // shortcut: весь журнал лежит в localStorage (около 5 МБ, десятки тысяч записей), при большем объёме нужен IndexedDB
 function commit(next) {
@@ -49,9 +53,9 @@ const where = () => c.CURRENCIES.find((x) => x.id === state.settings.currency).w
 const saveSettings = (patch) => commit({ ...state, settings: { ...state.settings, ...patch } });
 
 // ---------- форматы ----------
-function money(cents) {
+function money(cents, currency = state.settings.currency) {
   return new Intl.NumberFormat('ru', {
-    style: 'currency', currency: state.settings.currency, currencyDisplay: 'narrowSymbol',
+    style: 'currency', currency, currencyDisplay: 'narrowSymbol',
     minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2,
   }).format(cents / 100);
 }
@@ -103,6 +107,7 @@ function hero(todaySum, spent) {
   const limit = state.settings.limits[state.settings.currency];
   const day = new Date().getDate();
   const left = limit - spent;
+  const fore = c.forecast(c.ofMonth(c.expenses(shown()), today().slice(0, 7)), mySubs(), today());
   const perDay = Math.floor(Math.max(0, left + todaySum) / (c.daysInMonth(today().slice(0, 7)) - day + 1));
   const stats = [['Сегодня', money(todaySum)], ...(limit
     ? [left >= 0 ? ['Осталось', money(left)] : ['Сверх лимита', money(-left)], ['Можно в день', whole(perDay)]]
@@ -111,6 +116,7 @@ function hero(todaySum, spent) {
     <p class="hero-label">Потрачено за месяц</p>
     <p class="big">${money(spent)}</p>
     ${limit ? bar(spent / limit, left < 0 ? 'meter over' : 'meter') : ''}
+    ${fore !== null && fore > spent ? `<p class="hero-fore">При таком темпе за месяц: ${whole(fore)}</p>` : ''}
     <dl class="stats">${stats.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
   </section>`;
 }
@@ -139,26 +145,68 @@ function viewToday() {
     ${hero(c.sum(c.expenses(list)), c.sum(c.ofMonth(spent(), t.slice(0, 7))))}${earnCard(t.slice(0, 7))}
   </div>
   <div class="dots" aria-hidden="true"><i></i><i></i></div>
+  ${soonBlock()}
   <div class="h2"><h2>Добавить расход</h2><button class="pill" data-act="paste" aria-label="Вставить оплату, скопированную командой">Вставить</button></div>
   <div class="tiles">${c.CATS.map((x) => tile(x, 'button', `data-act="add" data-cat="${x.id}"`)).join('')}</div>
   <h2>Сегодня</h2>
   ${list.length ? rows(list) : `<p class="empty">Сегодня записей ${where()} нет. Выберите категорию, чтобы записать расход.</p>`}`;
 }
 
-function viewHistory() {
+const byDays = (list) => [...new Set(list.map((e) => e.date))].map((d) => {
+  const items = list.filter((e) => e.date === d);
+  const got = c.sum(c.incomes(items)), out = c.sum(c.expenses(items));
+  const title = d.slice(0, 4) === today().slice(0, 4) ? dayTitle(d) : dateText(d, { day: 'numeric', month: 'long', year: 'numeric' });
+  return `<div class="day"><h3>${title}</h3><span>${got ? `<b class="in">+${money(got)}</b>` : ''}${out ? money(out) : ''}</span></div>${rows(items)}`;
+}).join('');
+
+// Поиск идёт по всем месяцам выбранной валюты.
+function historyList() {
+  if (query.trim()) {
+    const found = c.sortEntries(c.search(shown(), query));
+    return found.length ? `<p class="hint">Найдено: ${found.length}</p>${byDays(found)}` : `<p class="empty">Ничего не найдено ${where()}. Проверьте написание или поищите по сумме.</p>`;
+  }
   const list = c.sortEntries(c.ofMonth(shown(), month));
-  const days = [...new Set(list.map((e) => e.date))];
-  return monthHead('История') + (days.length ? days.map((d) => {
-    const items = list.filter((e) => e.date === d);
-    const got = c.sum(c.incomes(items)), out = c.sum(c.expenses(items));
-    return `<div class="day"><h3>${dayTitle(d)}</h3><span>${got ? `<b class="in">+${money(got)}</b>` : ''}${out ? money(out) : ''}</span></div>${rows(items)}`;
-  }).join('') : `<p class="empty">В этом месяце записей ${where()} нет.</p>`);
+  return list.length ? byDays(list) : `<p class="empty">В этом месяце записей ${where()} нет.</p>`;
 }
+
+const viewHistory = () => `${monthHead('История')}
+  <input type="search" id="q" class="search" placeholder="Магазин, категория или сумма" value="${esc(query)}" enterkeyhint="search" aria-label="Поиск по записям" aria-controls="hist">
+  <div id="hist">${historyList()}</div>`;
 
 const catRows = (list, total, sign = '') => c.byCategory(list).map((x) => `<div class="row entry">
     <span class="badge">${icon(x.icon)}</span>
     <span class="what"><b>${x.name}</b>${bar(x.total / total, 'share')}</span>
     <span class="sum${sign ? ' in' : ''}">${sign}${money(x.total)}<small>${x.total / total < .01 ? 'меньше 1' : Math.round(x.total / total * 100)}%</small></span></div>`).join('');
+
+const catLimits = () => state.settings.catLimits[state.settings.currency];
+// Расходные категории: с тратами или с лимитом. С лимитом полоска показывает долю лимита.
+function limitRows(list, total) {
+  const lims = catLimits();
+  return c.CATS.map((x) => ({ ...x, total: c.sum(list.filter((e) => e.cat === x.id)), limit: lims[x.id] ?? 0 }))
+    .filter((x) => x.total || x.limit)
+    .sort((a, b) => b.total - a.total)
+    .map((x) => {
+      const over = x.limit && x.total > x.limit;
+      const note = x.limit ? (over ? `сверх на ${whole(x.total - x.limit)}` : `из ${whole(x.limit)}`)
+        : `${x.total / total < .01 ? 'меньше 1' : Math.round(x.total / total * 100)}%`;
+      return `<button class="row entry" data-act="catlimit" data-cat="${x.id}">
+      <span class="badge">${icon(x.icon)}</span>
+      <span class="what"><b>${x.name}</b>${bar(x.limit ? x.total / x.limit : x.total / total, over ? 'share over' : 'share')}</span>
+      <span class="sum">${money(x.total)}<small${over ? ' class="bad"' : ''}>${note}</small></span></button>`;
+    }).join('');
+}
+
+function setCatLimit(b) {
+  const x = c.catOf(b.dataset.cat);
+  const now = catLimits()[x.id];
+  const text = prompt(`Лимит на месяц для «${x.name}», ${symbol(state.settings.currency)}. Оставьте пустым, чтобы убрать лимит.`, now ? asInput(now) : '');
+  if (text === null) return;
+  const limit = text.trim() ? c.parseAmount(text) : 0;
+  if (limit === null) return toast('Лимит не сохранён: введите число больше нуля, например 3000');
+  const { [x.id]: _, ...rest } = catLimits();
+  saveSettings({ catLimits: { ...state.settings.catLimits, [state.settings.currency]: limit ? { ...rest, [x.id]: limit } : rest } });
+  toast(limit ? `Лимит для «${x.name}»: ${money(limit)}` : `Лимит для «${x.name}» убран`);
+}
 
 function incomeBlock(total) {
   const list = c.ofMonth(c.incomes(shown()), month);
@@ -170,7 +218,8 @@ function incomeBlock(total) {
 function viewOverview() {
   const list = c.ofMonth(spent(), month);
   const total = c.sum(list);
-  if (!total) return `${monthHead('Обзор')}<p class="empty">Нет расходов ${where()} за этот месяц.</p>${incomeBlock(0)}`;
+  if (!total) return `${monthHead('Обзор')}<p class="empty">Нет расходов ${where()} за этот месяц.</p>${incomeBlock(0)}${
+    Object.keys(catLimits()).length ? `<h2>Лимиты по категориям</h2><div class="group">${limitRows([], 0)}</div>` : ''}`;
 
   const isNow = month === today().slice(0, 7);
   const passed = isNow ? new Date().getDate() : c.daysInMonth(month);
@@ -204,13 +253,105 @@ function viewOverview() {
     </svg>
   </section>
   <h2>Расходы по категориям</h2>
-  <div class="group">${catRows(list, total)}</div>`;
+  <div class="group">${limitRows(list, total)}</div>
+  <p class="hint">Нажмите на категорию, чтобы задать ей лимит на месяц.</p>`;
+}
+
+// ---------- подписки ----------
+const mySubs = () => state.subs.filter((x) => x.currency === state.settings.currency);
+function soonText(iso) {
+  const t = c.toDate(today()); t.setDate(t.getDate() + 1);
+  return iso === c.isoDate(t) ? 'Завтра' : dateText(iso, { day: 'numeric', month: 'long', weekday: 'short' });
+}
+const subRow = (x, note) => `<button class="row entry" data-act="sub" data-id="${x.id}">
+    <span class="badge">${icon(c.catOf(x.cat).icon)}</span>
+    <span class="what"><b>${esc(x.name)}</b><small>${note}</small></span>
+    <span class="sum">${money(x.amount, x.currency)}</span></button>`;
+
+function soonBlock() {
+  const list = c.upcoming(mySubs(), today());
+  return list.length ? `<h2>Скоро спишется</h2><div class="group">${list.map((x) => subRow(x, soonText(c.nextCharge(x)))).join('')}</div>` : '';
+}
+
+function viewPlans() {
+  const list = [...state.subs].sort((a, b) => b.active - a.active || c.nextCharge(a).localeCompare(c.nextCharge(b)));
+  const perMonth = c.CURRENCIES.map((x) => [x.id, c.sum(list.filter((s) => s.active && s.currency === x.id))])
+    .filter(([, v]) => v).map(([id, v]) => money(v, id));
+  return `${head('Планы')}
+  <div class="h2"><h2>Подписки и платежи</h2><button class="pill" data-act="sub">Добавить</button></div>
+  ${list.length ? `<div class="group">${list.map((x) => subRow(x, x.active
+    ? `Следующее: ${dateText(c.nextCharge(x), { day: 'numeric', month: 'long' }).toLowerCase()}` : 'На паузе')).join('')}</div>
+    <p class="hint">В месяц: ${perMonth.join(', ') || 'ничего, все на паузе'}. Расход записывается сам в день списания.</p>`
+    : `<p class="empty">Добавьте Netflix, связь или аренду. Расход будет записываться сам в нужный день, а на главной будет видно, что спишется скоро.</p>`}`;
+}
+
+// Пропущенные списания записываются при открытии приложения.
+function chargeDue() {
+  const r = c.chargeSubs(state.subs, today());
+  if (!r.entries.length) return;
+  const { entries } = c.mergeEntries(state.entries, r.entries, state.settings.currency);
+  if (commit({ ...state, entries, subs: r.subs })) toast(`Записано по подпискам: ${[...new Set(r.entries.map((e) => e.note))].join(', ')}`);
+}
+
+function openSub(sub) {
+  editingSub = sub;
+  const currency = sub?.currency ?? state.settings.currency;
+  $('sub-title').textContent = sub ? 'Подписка' : 'Новая подписка';
+  $('sub-amount').value = sub ? asInput(sub.amount) : '';
+  $('sub-currency').textContent = symbol(currency);
+  $('sub-currencies').innerHTML = c.CURRENCIES.map((x) => `<label><input type="radio" name="currency" class="sr" value="${x.id}" ${x.id === currency ? 'checked' : ''}><span>${symbol(x.id)} ${x.name}</span></label>`).join('');
+  const cat = sub?.cat ?? 'home';
+  $('sub-cats').innerHTML = c.CATS.map((x) => tile(x, 'label', '', `<input type="radio" name="cat" class="sr" value="${x.id}" ${x.id === cat ? 'checked' : ''}>`)).join('');
+  $('sub-name').value = sub?.name ?? '';
+  $('sub-day').value = sub?.day ?? new Date().getDate();
+  $('sub-active').checked = sub?.active ?? true;
+  $('sub-active-row').hidden = !sub;
+  $('sub-error').textContent = '';
+  $('sub-delete').hidden = !sub;
+  $('sub').showModal();
+  if (sub) $('sub-title').focus();
+  else $('sub-amount').focus();
+}
+
+$('sub-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const fail = (text, field) => { $('sub-error').textContent = text; field.focus(); };
+  const amount = c.parseAmount($('sub-amount').value);
+  if (!amount) return fail('Введите сумму больше нуля, например 199 или 9,99', $('sub-amount'));
+  const name = $('sub-name').value.trim();
+  if (!name) return fail('Введите название, например Netflix или Аренда', $('sub-name'));
+  const day = Number($('sub-day').value);
+  if (!Number.isInteger(day) || day < 1 || day > 31) return fail('День списания: число от 1 до 31', $('sub-day'));
+  const t = today();
+  const was = editingSub;
+  const active = was ? $('sub-active').checked : true;
+  // После паузы пропущенные месяцы не записываются.
+  let done = was ? was.done : c.startDone(day, t);
+  if (was && active && !was.active) done = [done, c.startDone(day, t)].sort().pop();
+  const sub = c.cleanSub({ id: was?.id ?? crypto.randomUUID(), name, amount, day, done, active,
+    currency: ev.target.elements.currency.value, cat: ev.target.elements.cat.value });
+  if (!commit({ ...state, subs: was ? state.subs.map((x) => (x.id === sub.id ? sub : x)) : [...state.subs, sub] })) {
+    return fail('Не удалось сохранить: в телефоне не хватает места', $('sub-amount'));
+  }
+  $('sub').close();
+  toast(!active ? 'Подписка на паузе' : `${was ? 'Сохранено' : 'Подписка добавлена'}. Следующее списание: ${dateText(c.nextCharge(sub), { day: 'numeric', month: 'long' }).toLowerCase()}`);
+  chargeDue();
+});
+$('sub-amount').addEventListener('input', () => { $('sub-error').textContent = ''; });
+$('sub-currencies').addEventListener('change', (ev) => { $('sub-currency').textContent = symbol(ev.target.value); });
+
+function removeSub() {
+  const gone = editingSub;
+  if (!commit({ ...state, subs: state.subs.filter((x) => x.id !== gone.id) })) return;
+  $('sub').close();
+  toast('Подписка удалена. Записанные расходы остались', () => commit({ ...state, subs: [...state.subs, gone] }));
 }
 
 const TABS = [
   { id: 'today', name: 'Главная', icon: 'wallet', draw: viewToday },
   { id: 'history', name: 'История', icon: 'clock-counter-clockwise', draw: viewHistory },
   { id: 'overview', name: 'Обзор', icon: 'chart-bar', draw: viewOverview },
+  { id: 'plans', name: 'Планы', icon: 'calendar-check', draw: viewPlans },
 ];
 
 // Карта, которую листал пользователь, остаётся на месте после записи.
@@ -301,6 +442,7 @@ $('entry-form').addEventListener('submit', (ev) => {
   };
   // Экран переходит на валюту записи, иначе она пропала бы из виду.
   const saved = commit({
+    ...state,
     entries: editing ? state.entries.map((e) => (e.id === entry.id ? entry : e)) : [...state.entries, entry],
     settings: { ...state.settings, currency: entry.currency },
   });
@@ -373,7 +515,7 @@ async function shareFile(name, type, text) {
 }
 
 async function backup() {
-  const text = JSON.stringify({ app: 'mypay', entries: state.entries, settings: state.settings }, null, 1);
+  const text = JSON.stringify({ app: 'mypay', entries: state.entries, subs: state.subs, settings: state.settings }, null, 1);
   if (await shareFile(`mypay-${today()}.json`, 'application/json', text)) { saveSettings({ backupAt: Date.now() }); openSettings(); }
 }
 
@@ -391,21 +533,23 @@ $('s-restore').addEventListener('change', async (ev) => {
   }
   const fresh = state.entries.length === 0;
   const { entries, added, rejected } = c.mergeEntries(state.entries, data.entries, c.cleanSettings(data.settings).currency);
-  if (!commit({ entries, settings: fresh ? c.cleanSettings(data.settings) : state.settings })) return;
+  const ids = new Set(state.subs.map((x) => x.id));
+  const subs = [...state.subs, ...cleanSubs(data.subs).filter((x) => !ids.has(x.id))];
+  if (!commit({ entries, subs, settings: fresh ? c.cleanSettings(data.settings) : state.settings })) return;
   $('settings').close();
   toast(`Добавлено записей: ${added}${rejected ? `, пропущено испорченных: ${rejected}` : ''}`);
 });
 
 function wipe() {
   if (!confirm(`Удалить все записи (${state.entries.length}) и настройки? Вернуть их можно будет только из резервной копии.`)) return;
-  if (!commit({ entries: [], settings: c.cleanSettings() })) return;
+  if (!commit({ entries: [], subs: [], settings: c.cleanSettings() })) return;
   $('settings').close();
   toast('Все данные удалены');
 }
 
 // ---------- события ----------
 const ACTS = {
-  tab: (b) => { tab = b.dataset.tab; cardsX = 0; month = today().slice(0, 7); render(); scrollTo(0, 0); $('tabs').querySelector('[aria-current]').focus(); },
+  tab: (b) => { tab = b.dataset.tab; cardsX = 0; query = ''; month = today().slice(0, 7); render(); scrollTo(0, 0); $('tabs').querySelector('[aria-current]').focus(); },
   month: (b) => { month = c.shiftMonth(month, Number(b.dataset.by)); render(); },
   add: (b) => openEntry(null, b.dataset.cat ?? (lastOf(b.dataset.kind) || (b.dataset.kind === 'income' ? c.INCOME : c.CATS)[0].id)),
   edit: (b) => openEntry(state.entries.find((e) => e.id === b.dataset.id)),
@@ -416,6 +560,9 @@ const ACTS = {
   backup,
   csv: () => shareFile(`mypay-${today()}.csv`, 'text/csv', c.toCsv(state.entries)),
   wipe,
+  catlimit: setCatLimit,
+  sub: (b) => openSub(state.subs.find((x) => x.id === b.dataset.id) ?? null),
+  subdelete: removeSub,
 };
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-act]');
@@ -436,10 +583,17 @@ view.addEventListener('pointerdown', scrub);
 view.addEventListener('scroll', dots, { capture: true, passive: true });
 view.addEventListener('pointermove', scrub);
 
-document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); }); // после полуночи «Сегодня» меняется
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { chargeDue(); render(); } }); // после полуночи «Сегодня» меняется
 addEventListener('storage', (ev) => { if (ev.key === KEY || ev.key === null) { state = load(); render(); } });
 
+view.addEventListener('input', (ev) => {
+  if (ev.target.id !== 'q') return;
+  query = ev.target.value;
+  $('hist').innerHTML = historyList();
+});
+
 $('plus').innerHTML = icon('plus');
+chargeDue();
 render();
 if (navigator.serviceWorker) {
   // Новая версия показывается сразу, но не посреди ввода расхода.

@@ -53,6 +53,33 @@
   </form>
 </dialog>
 
+<dialog id="sub" aria-labelledby="sub-title">
+  <form id="sub-form" novalidate autocomplete="off">
+    <header class="bar">
+      <button type="button" class="pill" data-act="close">Отмена</button>
+      <h2 id="sub-title" tabindex="-1">Новая подписка</h2>
+      <button type="submit" class="pill main">Сохранить</button>
+    </header>
+    <div class="sheet-body">
+      <label class="amount">
+        <span class="sr">Сумма в месяц</span>
+        <input id="sub-amount" inputmode="decimal" placeholder="0" maxlength="14" aria-describedby="sub-error">
+        <span id="sub-currency" aria-hidden="true"></span>
+      </label>
+      <p id="sub-error" class="error" role="alert"></p>
+      <fieldset><legend class="sr">Валюта</legend><div class="segment" id="sub-currencies"></div></fieldset>
+      <fieldset><legend class="sr">Категория</legend><div class="tiles" id="sub-cats"></div></fieldset>
+      <div class="group">
+        <label class="row"><span>Название</span><input id="sub-name" maxlength="60" placeholder="Netflix" enterkeyhint="next"></label>
+        <label class="row"><span>День списания</span><input id="sub-day" type="number" inputmode="numeric" min="1" max="31" enterkeyhint="done"></label>
+        <label class="row" id="sub-active-row"><span>Списывать каждый месяц</span><input type="checkbox" id="sub-active"></label>
+      </div>
+      <p class="hint">Расход запишется сам в этот день каждого месяца. Если в месяце нет такого числа, то в последний день.</p>
+      <button type="button" class="danger" id="sub-delete" data-act="subdelete">Удалить подписку</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="settings" aria-labelledby="settings-title">
   <header class="bar">
     <span></span>

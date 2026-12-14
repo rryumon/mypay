@@ -74,3 +74,46 @@ test('память магазинов: номера и города не меш�
   assert.equal(c.rememberCat(list, ''), '');
   assert.equal(c.rememberCat([t('i', 'salary', 'Silpo', 9)], 'Silpo'), '');
 });
+test('подписки: пропущенные месяцы, короткий февраль, без повторов, пауза', () => {
+  const s = c.cleanSub({ id: 'nf', name: ' Netflix ', amount: 999, currency: 'EUR', cat: 'fun', day: 31, done: '2026-12' });
+  assert.equal(s.name, 'Netflix');
+  const r = c.chargeSubs([s], '2027-03-01', 5);
+  assert.deepEqual(r.entries.map((e) => [e.id, e.date]), [['nf-2027-01', '2027-01-31'], ['nf-2027-02', '2027-02-28']]);
+  assert.equal(r.subs[0].done, '2027-02');
+  assert.equal(c.chargeSubs(r.subs, '2027-03-01').entries.length, 0);
+  assert.equal(c.chargeSubs([{ ...s, active: false }], '2027-05-01').entries.length, 0);
+  assert.equal(c.cleanSub({ ...s, day: 32 }), null);
+  assert.equal(c.cleanSub({ ...s, cat: 'salary' }).cat, 'other');
+});
+test('подписки: старт, ближайшие списания', () => {
+  assert.equal(c.startDone(14, '2026-12-14'), '2026-11'); // сегодняшнее списание создаётся
+  assert.equal(c.startDone(20, '2026-12-14'), '2026-11'); // спишется 20 декабря
+  assert.equal(c.startDone(10, '2026-12-14'), '2026-12'); // 10 декабря прошло, ждём января
+  const subs = [
+    { id: 'a', name: 'A', amount: 1, day: 16, done: '2026-11', active: true },
+    { id: 'b', name: 'B', amount: 1, day: 2, done: '2026-12', active: true },
+    { id: 'c', name: 'C', amount: 1, day: 30, done: '2026-11', active: true },
+    { id: 'd', name: 'D', amount: 1, day: 15, done: '2026-11', active: false },
+  ];
+  assert.deepEqual(c.upcoming(subs, '2026-12-28').map((s) => s.id), ['c', 'b']);
+  assert.deepEqual(c.upcoming(subs, '2026-12-14').map((s) => s.id), ['a']);
+});
+test('прогноз: темп плюс подписки точно, до 3-го числа нет', () => {
+  const subs = [{ id: 'nf', amount: 1000, day: 20, done: '2026-11', active: true }, { id: 'rent', amount: 5000, day: 1, done: '2026-12', active: true }];
+  const list = [e('x', 3000, '2026-12-02'), e('rent-2026-12', 5000, '2026-12-01')];
+  assert.equal(c.forecast(list, subs, '2026-12-10'), 3000 / 10 * 31 + 5000 + 1000);
+  assert.equal(c.forecast(list, subs, '2026-12-02'), null);
+});
+test('поиск: заметка, категория, сумма', () => {
+  const list = [e('a', 25000, '2026-12-01', 'food', 'Сильпо'), e('b', 25050, '2026-12-01', 'cafe'), e('c', 1250, '2026-12-01')];
+  assert.deepEqual(c.search(list, 'сИль').map((x) => x.id), ['a']);
+  assert.deepEqual(c.search(list, 'кафе').map((x) => x.id), ['b']);
+  assert.deepEqual(c.search(list, '250').map((x) => x.id), ['a', 'b']);
+  assert.deepEqual(c.search(list, '250,5').map((x) => x.id), ['b']);
+  assert.deepEqual(c.search(list, '  '), []);
+});
+test('лимиты категорий: чистятся, доходные категории выкидываются', () => {
+  const s = c.cleanSettings({ currency: 'EUR', catLimits: { EUR: { cafe: 30000, salary: 5, food: -1 }, XXX: { cafe: 1 } } });
+  assert.deepEqual(s.catLimits, { UAH: {}, USD: {}, EUR: { cafe: 30000 } });
+  assert.deepEqual(c.cleanSettings().catLimits, { UAH: {}, USD: {}, EUR: {} });
+});
