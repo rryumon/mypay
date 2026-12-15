@@ -126,6 +126,37 @@ export function cleanSettings(raw) {
   };
 }
 
+const isId = (id) => typeof id === 'string' && /^[\w-]{1,64}$/.test(id);
+const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+
+// ---------- копилки и долги ----------
+// Копилка: { id, name, target, saved, currency }. Отложенное уменьшает баланс доходов, но не считается расходом.
+export function cleanGoal(raw) {
+  if (!raw || !isId(raw.id) || !cents(raw.target)) return null;
+  return {
+    id: raw.id, target: raw.target,
+    name: text(raw.name, 60) || 'Копилка',
+    saved: Number.isSafeInteger(raw.saved) && raw.saved > 0 ? raw.saved : 0,
+    currency: isCurrency(raw.currency) ? raw.currency : 'UAH',
+  };
+}
+export const savedIn = (goals, currency) => sum(goals.filter((g) => g.currency === currency).map((g) => ({ amount: g.saved })));
+
+// Долг: { id, dir: 'lent' я дал | 'borrowed' я взял, who, amount, currency, date, note, done }. На баланс не влияет.
+export function cleanDebt(raw) {
+  if (!raw || !isId(raw.id) || !cents(raw.amount) || !['lent', 'borrowed'].includes(raw.dir)) return null;
+  const who = text(raw.who, 60);
+  const { date } = raw;
+  if (!who || typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || isoDate(toDate(date)) !== date) return null;
+  return { id: raw.id, dir: raw.dir, who, amount: raw.amount, date, note: text(raw.note, 120),
+    currency: isCurrency(raw.currency) ? raw.currency : 'UAH', done: raw.done === true };
+}
+// Открытые долги по валютам: сколько должны мне и сколько я.
+export const debtTotals = (debts, currency) => {
+  const open = debts.filter((d) => !d.done && d.currency === currency);
+  return { lent: sum(open.filter((d) => d.dir === 'lent')), borrowed: sum(open.filter((d) => d.dir === 'borrowed')) };
+};
+
 // ---------- подписки ----------
 // Подписка: { id, name, amount, currency, cat, day 1-31, active, done: 'ГГГГ-ММ' последний месяц, за который расход уже создан }.
 export const chargeDate = (month, day) => `${month}-${pad(Math.min(day, daysInMonth(month)))}`;

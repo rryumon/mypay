@@ -80,6 +80,62 @@
   </form>
 </dialog>
 
+<dialog id="goal" aria-labelledby="goal-title">
+  <form id="goal-form" novalidate autocomplete="off">
+    <header class="bar">
+      <button type="button" class="pill" data-act="close">Отмена</button>
+      <h2 id="goal-title" tabindex="-1">Новая копилка</h2>
+      <button type="submit" class="pill main">Сохранить</button>
+    </header>
+    <div class="sheet-body">
+      <div id="goal-saved" class="moves">
+        <p id="goal-saved-text"></p>
+        <div><button type="button" class="pill main" data-act="goalmove" data-dir="in">Отложить</button><button type="button" class="pill" data-act="goalmove" data-dir="out">Забрать</button></div>
+      </div>
+      <label class="amount">
+        <span class="sr">Цель</span>
+        <input id="goal-target" inputmode="decimal" placeholder="0" maxlength="14" aria-describedby="goal-error">
+        <span id="goal-currency" aria-hidden="true"></span>
+      </label>
+      <p id="goal-error" class="error" role="alert"></p>
+      <fieldset><legend class="sr">Валюта</legend><div class="segment" id="goal-currencies"></div></fieldset>
+      <div class="group">
+        <label class="row"><span>Название</span><input id="goal-name" maxlength="60" placeholder="Отпуск" enterkeyhint="done"></label>
+      </div>
+      <p class="hint">Сумма сверху это цель. Валюту копилки с деньгами поменять нельзя: сначала заберите их.</p>
+      <button type="button" class="danger" id="goal-delete" data-act="goaldelete">Удалить копилку</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="debt" aria-labelledby="debt-title">
+  <form id="debt-form" novalidate autocomplete="off">
+    <header class="bar">
+      <button type="button" class="pill" data-act="close">Отмена</button>
+      <h2 id="debt-title" tabindex="-1">Новый долг</h2>
+      <button type="submit" class="pill main">Сохранить</button>
+    </header>
+    <div class="sheet-body">
+      <fieldset><legend class="sr">Кто кому</legend><div class="segment" id="debt-dirs"></div></fieldset>
+      <label class="amount">
+        <span class="sr">Сумма</span>
+        <input id="debt-amount" inputmode="decimal" placeholder="0" maxlength="14" aria-describedby="debt-error">
+        <span id="debt-currency" aria-hidden="true"></span>
+      </label>
+      <p id="debt-error" class="error" role="alert"></p>
+      <fieldset><legend class="sr">Валюта</legend><div class="segment" id="debt-currencies"></div></fieldset>
+      <div class="group">
+        <label class="row"><span>Кто</span><input id="debt-who" maxlength="60" placeholder="Имя" enterkeyhint="next"></label>
+        <label class="row"><span>Дата</span><input type="date" id="debt-date" required></label>
+        <label class="row"><span>Заметка</span><input id="debt-note" maxlength="120" placeholder="Необязательно" enterkeyhint="done"></label>
+        <label class="row" id="debt-done-row"><span>Вернули</span><input type="checkbox" id="debt-done"></label>
+      </div>
+      <p class="hint">Долги не меняют баланс: это отдельный список, чтобы ничего не забыть.</p>
+      <button type="button" class="danger" id="debt-delete" data-act="debtdelete">Удалить долг</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="settings" aria-labelledby="settings-title">
   <header class="bar">
     <span></span>

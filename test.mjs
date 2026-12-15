@@ -117,3 +117,19 @@ test('лимиты категорий: чистятся, доходные кат
   assert.deepEqual(s.catLimits, { UAH: {}, USD: {}, EUR: { cafe: 30000 } });
   assert.deepEqual(c.cleanSettings().catLimits, { UAH: {}, USD: {}, EUR: {} });
 });
+test('копилки: проверка, сумма по валюте', () => {
+  const g = c.cleanGoal({ id: 'g1', name: '  Отпуск ', target: 4000000, saved: 1200000, currency: 'UAH' });
+  assert.deepEqual(g, { id: 'g1', name: 'Отпуск', target: 4000000, saved: 1200000, currency: 'UAH' });
+  assert.equal(c.cleanGoal({ ...g, target: 0 }), null);
+  assert.equal(c.cleanGoal({ ...g, saved: -5 }).saved, 0);
+  assert.equal(c.savedIn([g, { ...g, id: 'g2', saved: 500, currency: 'EUR' }, { ...g, id: 'g3', saved: 100 }], 'UAH'), 1200100);
+});
+test('долги: проверка, открытые суммы', () => {
+  const d = { id: 'd1', dir: 'lent', who: 'Саша', amount: 50000, currency: 'UAH', date: '2026-12-10', note: '', done: false };
+  assert.deepEqual(c.cleanDebt(d), d);
+  assert.equal(c.cleanDebt({ ...d, who: ' ' }), null);
+  assert.equal(c.cleanDebt({ ...d, dir: 'x' }), null);
+  assert.equal(c.cleanDebt({ ...d, date: '2026-02-30' }), null);
+  const list = [d, { ...d, id: 'd2', dir: 'borrowed', amount: 2000 }, { ...d, id: 'd3', done: true }, { ...d, id: 'd4', currency: 'EUR' }];
+  assert.deepEqual(c.debtTotals(list, 'UAH'), { lent: 50000, borrowed: 2000 });
+});

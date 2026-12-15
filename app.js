@@ -12,6 +12,8 @@ let tab = 'today';
 let month = today().slice(0, 7);
 let editing = null;
 let editingSub = null;
+let editingGoal = null;
+let editingDebt = null;
 let query = '';
 
 // ---------- хранение ----------
@@ -27,10 +29,14 @@ function load() {
     data = {};
   }
   const settings = c.cleanSettings(data.settings);
-  return { entries: c.mergeEntries([], data.entries ?? [], settings.currency).entries, settings, subs: cleanSubs(data.subs) };
+  return { entries: c.mergeEntries([], data.entries ?? [], settings.currency).entries, settings, ...lists(data) };
 }
 
-function cleanSubs(list) { return (Array.isArray(list) ? list : []).map(c.cleanSub).filter(Boolean); }
+// Подписки, копилки и долги: каждый элемент копии проверяется.
+function lists(data) {
+  const clean = (list, fn) => (Array.isArray(list) ? list : []).map(fn).filter(Boolean);
+  return { subs: clean(data?.subs, c.cleanSub), goals: clean(data?.goals, c.cleanGoal), debts: clean(data?.debts, c.cleanDebt) };
+}
 
 // shortcut: весь журнал лежит в localStorage (около 5 МБ, десятки тысяч записей), при большем объёме нужен IndexedDB
 function commit(next) {
@@ -125,13 +131,15 @@ const balance = (got, out) => (got >= out ? `После расходов ост�
 
 function earnCard(m) {
   const b = c.balance(shown());
+  const saved = c.savedIn(state.goals, state.settings.currency);
   const got = c.sum(c.ofMonth(c.incomes(shown()), m));
   const out = c.sum(c.ofMonth(spent(), m));
   return `<section class="hero earn" aria-label="Баланс доходов"><span class="veil"></span>
     <p class="hero-label">${b ? `Баланс доходов с ${dateText(b.from, { day: 'numeric', month: 'long' }).toLowerCase()}` : 'Баланс доходов'}</p>
-    ${b ? `<p class="big">${money(b.left)}</p>` : `<p class="hero-note">Запишите доход, и здесь будет видно, сколько осталось после расходов.</p>`}
+    ${b ? `<p class="big">${money(b.left - saved)}</p>` : `<p class="hero-note">Запишите доход, и здесь будет видно, сколько осталось после расходов.</p>`}
     <button class="pill" data-act="add" data-kind="income">Добавить доход</button>
-    <dl class="stats"><div><dt>Доходы за месяц</dt><dd>+${money(got)}</dd></div><div><dt>Расходы за месяц</dt><dd>${money(out)}</dd></div></dl>
+    <dl class="stats"><div><dt>Доходы за месяц</dt><dd>+${money(got)}</dd></div><div><dt>Расходы за месяц</dt><dd>${money(out)}</dd></div>${
+      saved ? `<div><dt>В копилках</dt><dd>${money(saved)}</dd></div>` : ''}</dl>
   </section>`;
 }
 
@@ -282,7 +290,146 @@ function viewPlans() {
   ${list.length ? `<div class="group">${list.map((x) => subRow(x, x.active
     ? `Следующее: ${dateText(c.nextCharge(x), { day: 'numeric', month: 'long' }).toLowerCase()}` : 'На паузе')).join('')}</div>
     <p class="hint">В месяц: ${perMonth.join(', ') || 'ничего, все на паузе'}. Расход записывается сам в день списания.</p>`
-    : `<p class="empty">Добавьте Netflix, связь или аренду. Расход будет записываться сам в нужный день, а на главной будет видно, что спишется скоро.</p>`}`;
+    : `<p class="empty">Добавьте Netflix, связь или аренду. Расход будет записываться сам в нужный день, а на главной будет видно, что спишется скоро.</p>`}
+  ${goalsBlock()}
+  ${debtsBlock()}`;
+}
+
+// ---------- копилки ----------
+function goalsBlock() {
+  const list = state.goals;
+  return `<div class="h2"><h2>Копилки</h2><button class="pill" data-act="goal">Добавить</button></div>
+  ${list.length ? `<div class="group">${list.map((g) => `<button class="row entry" data-act="goal" data-id="${g.id}">
+    <span class="badge">${icon('piggy-bank')}</span>
+    <span class="what"><b>${esc(g.name)}</b>${bar(g.saved / g.target, 'share')}</span>
+    <span class="sum">${money(g.saved, g.currency)}<small>${g.saved >= g.target ? 'цель достигнута' : `из ${money(g.target, g.currency)}`}</small></span></button>`).join('')}</div>
+    <p class="hint">Отложенное вычитается из баланса доходов на второй карте, но не считается расходом.</p>`
+    : `<p class="empty">Например, «Отпуск» на 40 000 ₴. Откладывайте понемногу и смотрите, сколько осталось до цели.</p>`}`;
+}
+
+function openGoal(goal) {
+  editingGoal = goal;
+  const currency = goal?.currency ?? state.settings.currency;
+  $('goal-title').textContent = goal ? goal.name : 'Новая копилка';
+  $('goal-target').value = goal ? asInput(goal.target) : '';
+  $('goal-currency').textContent = symbol(currency);
+  $('goal-currencies').innerHTML = c.CURRENCIES.map((x) => `<label><input type="radio" name="currency" class="sr" value="${x.id}" ${x.id === currency ? 'checked' : ''} ${goal?.saved && x.id !== currency ? 'disabled' : ''}><span>${symbol(x.id)} ${x.name}</span></label>`).join('');
+  $('goal-name').value = goal?.name ?? '';
+  $('goal-saved').hidden = !goal;
+  if (goal) $('goal-saved-text').textContent = `Отложено ${money(goal.saved, goal.currency)} из ${money(goal.target, goal.currency)}`;
+  $('goal-error').textContent = '';
+  $('goal-delete').hidden = !goal;
+  $('goal').showModal();
+  if (goal) $('goal-title').focus();
+  else $('goal-target').focus();
+}
+
+$('goal-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const fail = (text, field) => { $('goal-error').textContent = text; field.focus(); };
+  const target = c.parseAmount($('goal-target').value);
+  if (!target) return fail('Введите цель больше нуля, например 40000', $('goal-target'));
+  const name = $('goal-name').value.trim();
+  if (!name) return fail('Введите название, например Отпуск', $('goal-name'));
+  const was = editingGoal;
+  const goal = c.cleanGoal({ id: was?.id ?? crypto.randomUUID(), saved: was?.saved ?? 0, name, target, currency: ev.target.elements.currency.value });
+  if (!commit({ ...state, goals: was ? state.goals.map((g) => (g.id === goal.id ? goal : g)) : [...state.goals, goal] })) {
+    return fail('Не удалось сохранить: в телефоне не хватает места', $('goal-target'));
+  }
+  $('goal').close();
+  toast(was ? 'Копилка сохранена' : `Копилка «${goal.name}» создана`);
+});
+$('goal-target').addEventListener('input', () => { $('goal-error').textContent = ''; });
+$('goal-currencies').addEventListener('change', (ev) => { $('goal-currency').textContent = symbol(ev.target.value); });
+
+function moveGoal(b) {
+  const g = editingGoal;
+  const put = b.dataset.dir === 'in';
+  const text = prompt(put ? `Сколько отложить в «${g.name}», ${symbol(g.currency)}?` : `Сколько забрать из «${g.name}», ${symbol(g.currency)}? Сейчас там ${money(g.saved, g.currency)}.`);
+  if (text === null) return;
+  const amount = c.parseAmount(text);
+  if (!amount) return toast('Сумма не принята: введите число больше нуля');
+  if (!put && amount > g.saved) return toast(`В копилке только ${money(g.saved, g.currency)}`);
+  const next = { ...g, saved: g.saved + (put ? amount : -amount) };
+  if (!commit({ ...state, goals: state.goals.map((x) => (x.id === g.id ? next : x)) })) return;
+  $('goal').close();
+  toast(`${put ? 'Отложено' : 'Забрано'}: ${money(amount, g.currency)}. В копилке ${money(next.saved, g.currency)}${next.saved >= next.target ? ', цель достигнута' : ''}`);
+}
+
+function removeGoal() {
+  const gone = editingGoal;
+  if (!commit({ ...state, goals: state.goals.filter((g) => g.id !== gone.id) })) return;
+  $('goal').close();
+  toast(gone.saved ? `Копилка удалена, ${money(gone.saved, gone.currency)} вернулись в баланс` : 'Копилка удалена', () => commit({ ...state, goals: [...state.goals, gone] }));
+}
+
+// ---------- долги ----------
+const debtRow = (d) => `<button class="row entry" data-act="debt" data-id="${d.id}">
+    <span class="badge">${icon('handshake')}</span>
+    <span class="what"><b>${esc(d.who)}</b><small>${d.dir === 'lent' ? 'Я дал' : 'Я взял'}, ${dateText(d.date, { day: 'numeric', month: 'long' }).toLowerCase()}${d.note ? `, ${esc(d.note)}` : ''}</small></span>
+    <span class="sum${d.dir === 'lent' && !d.done ? ' in' : ''}">${money(d.amount, d.currency)}${d.done ? '<small>вернули</small>' : ''}</span></button>`;
+
+function debtsBlock() {
+  const open = state.debts.filter((d) => !d.done).sort((a, b) => b.date.localeCompare(a.date));
+  const closed = state.debts.filter((d) => d.done).sort((a, b) => b.date.localeCompare(a.date));
+  const sums = c.CURRENCIES.map((x) => ({ id: x.id, ...c.debtTotals(state.debts, x.id) }));
+  const say = (key) => sums.filter((x) => x[key]).map((x) => money(x[key], x.id)).join(', ');
+  const lines = [say('lent') && `Вам должны: ${say('lent')}.`, say('borrowed') && `Вы должны: ${say('borrowed')}.`].filter(Boolean).join(' ');
+  return `<div class="h2"><h2>Долги</h2><button class="pill" data-act="debt">Добавить</button></div>
+  ${open.length ? `<div class="group">${open.map(debtRow).join('')}</div>` : ''}
+  ${lines ? `<p class="hint">${lines}</p>` : ''}
+  ${closed.length ? `<details class="closed"><summary>Закрытые долги: ${closed.length}</summary><div class="group">${closed.map(debtRow).join('')}</div></details>` : ''}
+  ${state.debts.length ? '' : `<p class="empty">Запишите, кому вы дали в долг или у кого взяли, и отметьте, когда вернут.</p>`}`;
+}
+
+function openDebt(debt) {
+  editingDebt = debt;
+  const currency = debt?.currency ?? state.settings.currency;
+  const dir = debt?.dir ?? 'lent';
+  $('debt-title').textContent = debt ? 'Долг' : 'Новый долг';
+  $('debt-dirs').innerHTML = [['lent', 'Я дал'], ['borrowed', 'Я взял']].map(([id, name]) => `<label><input type="radio" name="dir" class="sr" value="${id}" ${id === dir ? 'checked' : ''}><span>${name}</span></label>`).join('');
+  $('debt-amount').value = debt ? asInput(debt.amount) : '';
+  $('debt-currency').textContent = symbol(currency);
+  $('debt-currencies').innerHTML = c.CURRENCIES.map((x) => `<label><input type="radio" name="currency" class="sr" value="${x.id}" ${x.id === currency ? 'checked' : ''}><span>${symbol(x.id)} ${x.name}</span></label>`).join('');
+  $('debt-who').value = debt?.who ?? '';
+  $('debt-date').max = debt && debt.date > today() ? debt.date : today();
+  $('debt-date').value = debt?.date ?? today();
+  $('debt-note').value = debt?.note ?? '';
+  $('debt-done').checked = debt?.done ?? false;
+  $('debt-done-row').hidden = !debt;
+  $('debt-error').textContent = '';
+  $('debt-delete').hidden = !debt;
+  $('debt').showModal();
+  if (debt) $('debt-title').focus();
+  else $('debt-amount').focus();
+}
+
+$('debt-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const fail = (text, field) => { $('debt-error').textContent = text; field.focus(); };
+  const amount = c.parseAmount($('debt-amount').value);
+  if (!amount) return fail('Введите сумму больше нуля, например 500', $('debt-amount'));
+  const who = $('debt-who').value.trim();
+  if (!who) return fail('Напишите, кто: например Саша', $('debt-who'));
+  if (!$('debt-date').checkValidity()) return fail('Выберите дату не позже сегодняшней', $('debt-date'));
+  const was = editingDebt;
+  const f = ev.target.elements;
+  const debt = c.cleanDebt({ id: was?.id ?? crypto.randomUUID(), dir: f.dir.value, who, amount, currency: f.currency.value,
+    date: $('debt-date').value, note: $('debt-note').value, done: was ? $('debt-done').checked : false });
+  if (!commit({ ...state, debts: was ? state.debts.map((d) => (d.id === debt.id ? debt : d)) : [...state.debts, debt] })) {
+    return fail('Не удалось сохранить: в телефоне не хватает места', $('debt-amount'));
+  }
+  $('debt').close();
+  toast(debt.done && !was?.done ? `Долг закрыт: ${debt.who}` : was ? 'Долг сохранён' : `Записано: ${debt.dir === 'lent' ? 'вы дали' : 'вы взяли'} ${money(amount, debt.currency)}`);
+});
+$('debt-amount').addEventListener('input', () => { $('debt-error').textContent = ''; });
+$('debt-currencies').addEventListener('change', (ev) => { $('debt-currency').textContent = symbol(ev.target.value); });
+
+function removeDebt() {
+  const gone = editingDebt;
+  if (!commit({ ...state, debts: state.debts.filter((d) => d.id !== gone.id) })) return;
+  $('debt').close();
+  toast('Долг удалён', () => commit({ ...state, debts: [...state.debts, gone] }));
 }
 
 // Пропущенные списания записываются при открытии приложения.
@@ -515,7 +662,7 @@ async function shareFile(name, type, text) {
 }
 
 async function backup() {
-  const text = JSON.stringify({ app: 'mypay', entries: state.entries, subs: state.subs, settings: state.settings }, null, 1);
+  const text = JSON.stringify({ app: 'mypay', entries: state.entries, subs: state.subs, goals: state.goals, debts: state.debts, settings: state.settings }, null, 1);
   if (await shareFile(`mypay-${today()}.json`, 'application/json', text)) { saveSettings({ backupAt: Date.now() }); openSettings(); }
 }
 
@@ -533,16 +680,20 @@ $('s-restore').addEventListener('change', async (ev) => {
   }
   const fresh = state.entries.length === 0;
   const { entries, added, rejected } = c.mergeEntries(state.entries, data.entries, c.cleanSettings(data.settings).currency);
-  const ids = new Set(state.subs.map((x) => x.id));
-  const subs = [...state.subs, ...cleanSubs(data.subs).filter((x) => !ids.has(x.id))];
-  if (!commit({ entries, subs, settings: fresh ? c.cleanSettings(data.settings) : state.settings })) return;
+  // Подписки, копилки и долги добавляются, уже существующие не меняются.
+  const got = lists(data);
+  const merged = Object.fromEntries(Object.keys(got).map((k) => {
+    const ids = new Set(state[k].map((x) => x.id));
+    return [k, [...state[k], ...got[k].filter((x) => !ids.has(x.id))]];
+  }));
+  if (!commit({ entries, ...merged, settings: fresh ? c.cleanSettings(data.settings) : state.settings })) return;
   $('settings').close();
   toast(`Добавлено записей: ${added}${rejected ? `, пропущено испорченных: ${rejected}` : ''}`);
 });
 
 function wipe() {
   if (!confirm(`Удалить все записи (${state.entries.length}) и настройки? Вернуть их можно будет только из резервной копии.`)) return;
-  if (!commit({ entries: [], subs: [], settings: c.cleanSettings() })) return;
+  if (!commit({ entries: [], ...lists(), settings: c.cleanSettings() })) return;
   $('settings').close();
   toast('Все данные удалены');
 }
@@ -563,6 +714,11 @@ const ACTS = {
   catlimit: setCatLimit,
   sub: (b) => openSub(state.subs.find((x) => x.id === b.dataset.id) ?? null),
   subdelete: removeSub,
+  goal: (b) => openGoal(state.goals.find((g) => g.id === b.dataset.id) ?? null),
+  goalmove: moveGoal,
+  goaldelete: removeGoal,
+  debt: (b) => openDebt(state.debts.find((d) => d.id === b.dataset.id) ?? null),
+  debtdelete: removeDebt,
 };
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-act]');
