@@ -133,3 +133,15 @@ test('долги: проверка, открытые суммы', () => {
   const list = [d, { ...d, id: 'd2', dir: 'borrowed', amount: 2000 }, { ...d, id: 'd3', done: true }, { ...d, id: 'd4', currency: 'EUR' }];
   assert.deepEqual(c.debtTotals(list, 'UAH'), { lent: 50000, borrowed: 2000 });
 });
+test('напоминания: за день до списания в 10:00, только будущие и активные', () => {
+  const sub = { id: 's1', name: 'Netflix', amount: 30000, currency: 'UAH', cat: 'fun', day: 16, done: '2026-11', active: true };
+  const now = new Date(2026, 11, 15, 9, 0).getTime();
+  const fmt = (a, cur) => `${a / 100} ${cur}`;
+  const r = c.reminders([sub, { ...sub, id: 's2', active: false }], now, fmt);
+  assert.deepEqual(r.map((x) => [new Date(x.at).toString().slice(4, 21), x.tag]), [['Dec 15 2026 10:00', 's1-2026-12'], ['Jan 15 2027 10:00', 's1-2027-01']]);
+  assert.equal(r[0].title, 'Завтра спишется Netflix');
+  assert.equal(r[0].body, '300 UAH. Расход запишется сам.');
+  assert.equal(c.reminders([sub], new Date(2026, 11, 15, 11, 0).getTime(), fmt).length, 1);
+  assert.equal(c.reminders([{ ...sub, day: 31, done: '2027-01' }], now, fmt)[0].tag, 's1-2027-02');
+  assert.equal(new Date(c.reminders([{ ...sub, day: 31, done: '2027-01' }], now, fmt)[0].at).getDate(), 27);
+});

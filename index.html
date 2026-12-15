@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- connect-src 'self': приложение не может отправить записи на чужой сервер. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://mypay-api.mypay-api.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>MyPay</title>
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="light">
@@ -136,6 +136,21 @@
   </form>
 </dialog>
 
+<dialog id="srvkey" aria-labelledby="key-title">
+  <header class="bar">
+    <span></span>
+    <h2 id="key-title">Ключ копии</h2>
+    <button type="button" class="pill main" data-act="close">Готово</button>
+  </header>
+  <div class="sheet-body">
+    <p class="hint">Сохраните ключ в приложении «Пароли». Он нужен, чтобы вернуть записи на новом телефоне. Кто знает ключ, видит ваши записи.</p>
+    <div class="group">
+      <label class="row"><span class="sr">Ключ</span><input id="key-text" readonly autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+    </div>
+    <button type="button" class="pill main wide" id="key-copy">Скопировать ключ</button>
+  </div>
+</dialog>
+
 <dialog id="settings" aria-labelledby="settings-title">
   <header class="bar">
     <span></span>
@@ -156,6 +171,9 @@
       <button type="button" class="row link" data-act="csv">Выгрузить таблицу CSV</button>
     </div>
     <p class="hint" id="s-backup"></p>
+    <h3>Копия на сервере</h3>
+    <div class="group" id="s-server"></div>
+    <p class="hint" id="s-server-note"></p>
     <button type="button" class="danger" data-act="wipe">Удалить все данные</button>
   </div>
 </dialog>

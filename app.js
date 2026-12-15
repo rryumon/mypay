@@ -49,6 +49,7 @@ function commit(next) {
   state = next;
   navigator.storage?.persist?.();
   render();
+  syncSoon();
   return true;
 }
 const saveEntries = (entries) => commit({ ...state, entries });
@@ -629,8 +630,9 @@ function openSettings() {
   $('s-limit').value = limit ? asInput(limit) : '';
   $('s-currency').innerHTML = currencyOptions();
   $('s-error').textContent = '';
-  $('s-backup').textContent = `Записи хранятся только в этом телефоне. Если удалить приложение, они исчезнут. Последняя копия: ${
+  $('s-backup').textContent = `${server.key ? 'Копия файлом нужна, только если хотите хранить её у себя.' : 'Записи хранятся только в этом телефоне. Если удалить приложение, они исчезнут.'} Последняя копия файлом: ${
     backupAt ? new Intl.DateTimeFormat('ru', { dateStyle: 'long' }).format(backupAt) : 'ещё не сохранялась.'}`;
+  serverBlock();
   if (!$('settings').open) $('settings').showModal();
 }
 
@@ -661,23 +663,14 @@ async function shareFile(name, type, text) {
   return true;
 }
 
+const snapshot = (space) => JSON.stringify({ app: 'mypay', entries: state.entries, subs: state.subs, goals: state.goals, debts: state.debts, settings: state.settings }, null, space);
+
 async function backup() {
-  const text = JSON.stringify({ app: 'mypay', entries: state.entries, subs: state.subs, goals: state.goals, debts: state.debts, settings: state.settings }, null, 1);
-  if (await shareFile(`mypay-${today()}.json`, 'application/json', text)) { saveSettings({ backupAt: Date.now() }); openSettings(); }
+  if (await shareFile(`mypay-${today()}.json`, 'application/json', snapshot(1))) { saveSettings({ backupAt: Date.now() }); openSettings(); }
 }
 
-$('s-restore').addEventListener('change', async (ev) => {
-  const file = ev.target.files[0];
-  ev.target.value = '';
-  if (!file) return;
-  let data;
-  try {
-    data = JSON.parse(await file.text());
-    if (!['traty', 'mypay'].includes(data.app) || !Array.isArray(data.entries)) throw new Error('format');
-  } catch {
-    $('s-error').textContent = 'Это не копия MyPay. Выберите файл mypay-….json или traty-….json';
-    return;
-  }
+// Копия из файла или с сервера добавляется к тому, что есть: ничего не стирается.
+function mergeBackup(data) {
   const fresh = state.entries.length === 0;
   const { entries, added, rejected } = c.mergeEntries(state.entries, data.entries, c.cleanSettings(data.settings).currency);
   // Подписки, копилки и долги добавляются, уже существующие не меняются.
@@ -686,10 +679,179 @@ $('s-restore').addEventListener('change', async (ev) => {
     const ids = new Set(state[k].map((x) => x.id));
     return [k, [...state[k], ...got[k].filter((x) => !ids.has(x.id))]];
   }));
-  if (!commit({ entries, ...merged, settings: fresh ? c.cleanSettings(data.settings) : state.settings })) return;
+  if (!commit({ entries, ...merged, settings: fresh ? c.cleanSettings(data.settings) : state.settings })) return null;
+  return `Добавлено записей: ${added}${rejected ? `, пропущено испорченных: ${rejected}` : ''}`;
+}
+const isBackup = (data) => ['traty', 'mypay'].includes(data?.app) && Array.isArray(data.entries);
+
+$('s-restore').addEventListener('change', async (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = '';
+  if (!file) return;
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+    if (!isBackup(data)) throw new Error('format');
+  } catch {
+    $('s-error').textContent = 'Это не копия MyPay. Выберите файл mypay-….json или traty-….json';
+    return;
+  }
+  const text = mergeBackup(data);
+  if (!text) return;
   $('settings').close();
-  toast(`Добавлено записей: ${added}${rejected ? `, пропущено испорченных: ${rejected}` : ''}`);
+  toast(text);
 });
+
+// ---------- сервер: копия и уведомления ----------
+// Ключ лежит отдельно от записей и в копию не попадает. Сервер хранит только его хэш.
+const API = 'https://mypay-api.mypay-api.workers.dev';
+const SERVER = 'mypay.server';
+let server = readServer();
+function readServer() {
+  try { return JSON.parse(localStorage.getItem(SERVER)) ?? {}; } catch { return {}; }
+}
+function saveServer(patch) {
+  server = patch ? { ...server, ...patch } : {};
+  if (patch) localStorage.setItem(SERVER, JSON.stringify(server));
+  else localStorage.removeItem(SERVER);
+  if ($('settings').open) serverBlock();
+}
+const b64u = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (ch) => ch.charCodeAt(0));
+const isKey = (k) => /^[A-Za-z0-9_-]{43}$/.test(k);
+
+async function api(method, path, body, key = server.key) {
+  const res = await fetch(API + path, {
+    method,
+    headers: { authorization: `Bearer ${key}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    body: body === undefined || typeof body === 'string' ? body : JSON.stringify(body),
+  });
+  if (!res.ok) throw Object.assign(new Error(`api ${res.status}`), { status: res.status });
+  return res.json();
+}
+
+let syncTimer;
+let syncing = false;
+function syncSoon() {
+  clearTimeout(syncTimer);
+  if (server.key) syncTimer = setTimeout(sync, 5000);
+}
+// Без сети копия уйдёт позже: при следующем изменении, открытии приложения или появлении сети.
+async function sync() {
+  if (!server.key || syncing || !navigator.onLine) return;
+  syncing = true;
+  clearTimeout(syncTimer);
+  try {
+    const { at } = await api('PUT', '/api/backup', snapshot());
+    await api('PUT', '/api/schedule', c.reminders(state.subs, Date.now(), money));
+    saveServer({ at, failed: false });
+  } catch {
+    saveServer({ failed: true });
+  } finally {
+    syncing = false;
+  }
+}
+
+function serverBlock() {
+  const when = (at) => {
+    const d = new Date(at);
+    const day = c.isoDate(d) === today() ? 'сегодня' : dateText(c.isoDate(d), { day: 'numeric', month: 'long' }).toLowerCase();
+    return `${day} ${d.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}`;
+  };
+  const canPush = 'PushManager' in window && 'Notification' in window;
+  const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  $('s-server').innerHTML = server.key ? `
+    <button type="button" class="row link" data-act="srvsync">Отправить копию сейчас</button>
+    ${!canPush ? '' : server.push
+      ? '<button type="button" class="row link" data-act="srvpushoff">Выключить уведомления</button>'
+      : `<button type="button" class="row link" data-act="srvpush" ${installed ? '' : 'disabled'}>Включить уведомления</button>`}
+    <button type="button" class="row link" data-act="srvkey">Показать ключ</button>
+    <button type="button" class="row link" data-act="srvoff">Отключить на этом телефоне</button>`
+    : `<button type="button" class="row link" data-act="srvon">Включить копию на сервере</button>
+    <button type="button" class="row link" data-act="srvrestore">Восстановить с сервера по ключу</button>`;
+  $('s-server-note').textContent = !server.key
+    ? 'Телефон сам отправляет копию после каждого изменения. Понадобится ключ: сохраните его в приложении «Пароли».'
+    : `${server.failed ? 'Последняя отправка не удалась, телефон повторит позже. ' : ''}${server.at ? `Копия на сервере: ${when(server.at)}.` : 'Копия ещё не отправлена.'}${
+      canPush && !installed && !server.push ? ' Уведомления работают, когда MyPay добавлено на экран «Домой».' : ''}${
+      server.push ? ' Уведомления приходят за день до списания подписки.' : ''}`;
+}
+
+function showKey() {
+  $('key-text').value = server.key;
+  $('srvkey').showModal();
+}
+$('key-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(server.key); toast('Ключ скопирован'); }
+  catch { $('key-text').select(); toast('Не удалось скопировать: выделите ключ и скопируйте вручную'); }
+});
+
+const offline = () => toast('Нет связи с сервером. Попробуйте позже');
+
+async function serverOn() {
+  const key = b64u(crypto.getRandomValues(new Uint8Array(32)));
+  try {
+    await api('POST', '/api/register', undefined, key);
+  } catch (e) {
+    if (e.status === 403) return toast('На сервере уже есть другой ключ. Нажмите «Восстановить с сервера по ключу» и вставьте его');
+    return offline();
+  }
+  saveServer({ key, at: 0, failed: false });
+  showKey();
+  sync();
+}
+
+async function serverRestore() {
+  const key = prompt('Вставьте ключ копии')?.trim();
+  if (!key) return;
+  if (!isKey(key)) return toast('Это не ключ MyPay: ключ состоит из 43 букв и цифр');
+  let got;
+  try {
+    got = await api('GET', '/api/backup', undefined, key);
+  } catch (e) {
+    return e.status === 401 ? toast('Ключ не подошёл') : offline();
+  }
+  saveServer({ key, at: got.at ?? 0, failed: false });
+  if (!got.at) return toast('На сервере пока нет копии. Ключ сохранён, копия начнёт отправляться');
+  if (!isBackup(got.data)) return toast('Копия на сервере повреждена, записи не изменены');
+  const text = mergeBackup(got.data);
+  if (text) toast(text);
+}
+
+async function pushOn() {
+  if (await Notification.requestPermission() !== 'granted') {
+    return toast('Уведомления запрещены. Разрешите их в Настройках iPhone: Уведомления, MyPay');
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const { key } = await (await fetch(`${API}/api/vapid`)).json();
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64u(key) });
+    await api('PUT', '/api/push', sub.toJSON());
+  } catch {
+    return toast('Не удалось включить уведомления. Проверьте связь и попробуйте ещё раз');
+  }
+  saveServer({ push: true });
+  sync();
+  toast('Уведомления включены: за день до списания подписки');
+}
+
+async function pushOff(quiet) {
+  try {
+    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+    await sub?.unsubscribe();
+    await api('DELETE', '/api/push');
+  } catch {
+    if (!quiet) return offline();
+  }
+  if (server.key) saveServer({ push: false });
+  if (!quiet) toast('Уведомления выключены');
+}
+
+async function serverOff() {
+  if (!confirm('Отключить копию на этом телефоне? Копии на сервере останутся, вернуть их можно по ключу.')) return;
+  if (server.push) await pushOff(true);
+  saveServer(null);
+  toast('Копия на сервере отключена на этом телефоне');
+}
 
 function wipe() {
   if (!confirm(`Удалить все записи (${state.entries.length}) и настройки? Вернуть их можно будет только из резервной копии.`)) return;
@@ -719,6 +881,13 @@ const ACTS = {
   goaldelete: removeGoal,
   debt: (b) => openDebt(state.debts.find((d) => d.id === b.dataset.id) ?? null),
   debtdelete: removeDebt,
+  srvon: serverOn,
+  srvrestore: serverRestore,
+  srvsync: () => sync().then(() => toast(server.failed ? 'Не удалось отправить копию. Проверьте связь' : 'Копия отправлена')),
+  srvkey: showKey,
+  srvpush: pushOn,
+  srvpushoff: () => pushOff(false),
+  srvoff: serverOff,
 };
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-act]');
@@ -739,7 +908,8 @@ view.addEventListener('pointerdown', scrub);
 view.addEventListener('scroll', dots, { capture: true, passive: true });
 view.addEventListener('pointermove', scrub);
 
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { chargeDue(); render(); } }); // после полуночи «Сегодня» меняется
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { chargeDue(); render(); sync(); } }); // после полуночи «Сегодня» меняется
+addEventListener('online', sync);
 addEventListener('storage', (ev) => { if (ev.key === KEY || ev.key === null) { state = load(); render(); } });
 
 view.addEventListener('input', (ev) => {
@@ -751,6 +921,7 @@ view.addEventListener('input', (ev) => {
 $('plus').innerHTML = icon('plus');
 chargeDue();
 render();
+sync();
 if (navigator.serviceWorker) {
   // Новая версия показывается сразу, но не посреди ввода расхода.
   if (navigator.serviceWorker.controller) {

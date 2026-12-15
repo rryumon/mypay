@@ -1,0 +1,16 @@
+name = "mypay-api"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+ORIGINS = "https://rryumon.github.io"
+VAPID_SUBJECT = "https://rryumon.github.io/mypay/"
+VAPID_PUBLIC = "BL1u6Rcc3cI8lQhRZL7lRv5hn3JIyJGpyn-0J_ZErY5bPwZ65IAjknkA6gKwD37eQE-z2SsrCa6JiMSEiTGWdJU"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mypay"
+database_id = "745b6302-5e0b-4fa4-8a2f-d7a9ad093fe4"
+
+[triggers]
+crons = ["0 * * * *"]

@@ -203,6 +203,20 @@ export const upcoming = (subs, todayIso, days = 7) => subs
   .filter((s) => s.active && nextCharge(s) > todayIso && nextCharge(s) <= addDays(todayIso, days))
   .sort((a, b) => nextCharge(a).localeCompare(nextCharge(b)));
 
+// Напоминания для сервера: в 10:00 по времени телефона за день до списания, на два списания вперёд.
+export function reminders(subs, nowMs, fmt) {
+  const out = [];
+  for (const s of subs.filter((x) => x.active)) {
+    for (const date of [nextCharge(s), chargeDate(shiftMonth(s.done, 2), s.day)]) {
+      const d = toDate(date);
+      d.setDate(d.getDate() - 1);
+      d.setHours(10, 0, 0, 0);
+      if (d.getTime() > nowMs) out.push({ at: d.getTime(), title: `Завтра спишется ${s.name}`, body: `${fmt(s.amount, s.currency)}. Расход запишется сам.`, tag: `${s.id}-${date.slice(0, 7)}` });
+    }
+  }
+  return out.sort((a, b) => a.at - b.at).slice(0, 60);
+}
+
 // Прогноз трат за месяц: темп обычных расходов плюс подписки месяца точно. С 3-го числа, раньше темп шумный.
 export function forecast(monthExpenses, subs, todayIso) {
   const day = Number(todayIso.slice(8));
