@@ -28,6 +28,7 @@ export function balance(entries) {
   const from = got.reduce((m, e) => (e.date < m ? e.date : m), got[0].date);
   return { from, left: sum(got) - sum(expenses(entries).filter((e) => e.date >= from)) };
 }
+export const THEMES = ['dark', 'light', 'auto'];
 export const CURRENCIES = [
   { id: 'UAH', name: 'Гривна', where: 'в гривнах' },
   { id: 'USD', name: 'Доллар', where: 'в долларах' },
@@ -123,6 +124,8 @@ export function cleanSettings(raw) {
     catLimits: Object.fromEntries(CURRENCIES.map(({ id }) => [id, Object.fromEntries(CATS
       .map((x) => [x.id, cents(catLimits[id]?.[x.id])]).filter(([, v]) => v))])),
     backupAt: Number.isFinite(raw?.backupAt) ? raw.backupAt : 0,
+    // Тема: тёмная, светлая или как в iPhone. theme.js читает её до загрузки стилей.
+    theme: THEMES.includes(raw?.theme) ? raw.theme : 'dark',
   };
 }
 

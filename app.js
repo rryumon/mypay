@@ -84,8 +84,7 @@ function dayTitle(iso) {
 // ---------- экраны ----------
 const head = (title, sub = '') => `
   <div class="top"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>
-  <label class="round cur"><span aria-hidden="true">${symbol(state.settings.currency)}</span><select id="cur" data-currency aria-label="Валюта">${currencyOptions()}</select></label>
-  <button class="round" data-act="settings" aria-label="Настройки">${icon('gear')}</button></div>`;
+  <label class="round cur"><span aria-hidden="true">${symbol(state.settings.currency)}</span><select id="cur" data-currency aria-label="Валюта">${currencyOptions()}</select></label></div>`;
 const tile = (x, tag, attrs, inner = '') => `<${tag} class="tile" ${attrs}>${inner}<span class="disc">${icon(x.icon)}</span><span>${x.name}</span></${tag}>`;
 
 const monthHead = (title) => {
@@ -98,12 +97,15 @@ const monthHead = (title) => {
   </div>`;
 };
 
+// Цвет категории задаёт класс: CSP запрещает атрибут style.
+const kc = (cat) => (c.isIncome({ cat }) ? 'k-in' : `k-${cat}`);
+// Как в банке: сверху магазин из заметки, под ним категория.
 const rows = (entries) => `<div class="group">${entries.map((e) => {
   const cat = c.catOf(e.cat);
   const inc = c.isIncome(e);
-  return `<button class="row entry" data-act="edit" data-id="${e.id}">
-    <span class="badge">${icon(cat.icon)}</span>
-    <span class="what"><b>${cat.name}</b>${e.note ? `<small>${esc(e.note)}</small>` : ''}</span>
+  return `<button class="row entry" data-act="op" data-id="${e.id}">
+    <span class="badge ${kc(e.cat)}">${icon(cat.icon)}</span>
+    <span class="what"><b>${e.note ? esc(e.note) : cat.name}</b>${e.note ? `<small>${cat.name}</small>` : ''}</span>
     <span class="sum${inc ? ' in' : ''}">${inc ? '+' : ''}${money(e.amount)}</span></button>`;
 }).join('')}</div>`;
 
@@ -147,6 +149,8 @@ function earnCard(m) {
 function viewToday() {
   const t = today();
   const list = c.sortEntries(shown().filter((e) => e.date === t));
+  const week = c.toDate(t); week.setDate(week.getDate() - 6);
+  const recent = c.sortEntries(shown().filter((e) => e.date >= c.isoDate(week) && e.date <= t));
   const browserTab = /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone;
   return `${head(monthName(t), dateText(t, { weekday: 'long', day: 'numeric', month: 'long' }))}
   ${browserTab ? `<p class="notice">Сначала добавьте приложение на экран «Домой»: «Поделиться», затем «На экран „Домой“». Записи из Safari туда не перейдут.</p>` : ''}
@@ -154,11 +158,14 @@ function viewToday() {
     ${hero(c.sum(c.expenses(list)), c.sum(c.ofMonth(spent(), t.slice(0, 7))))}${earnCard(t.slice(0, 7))}
   </div>
   <div class="dots" aria-hidden="true"><i></i><i></i></div>
+  <div class="acts">
+    <button class="main" data-act="add"><span>${icon('plus')}</span>Добавить</button>
+    <button data-act="paste" aria-label="Вставить оплату, скопированную командой"><span>${icon('clipboard-text')}</span>Вставить</button>
+    <button data-act="go" data-tab="plans" data-to="goals"><span>${icon('piggy-bank')}</span>Копилки</button>
+    <button data-act="go" data-tab="plans" data-to="subs"><span>${icon('arrows-clockwise')}</span>Подписки</button>
+  </div>
   ${soonBlock()}
-  <div class="h2"><h2>Добавить расход</h2><button class="pill" data-act="paste" aria-label="Вставить оплату, скопированную командой">Вставить</button></div>
-  <div class="tiles">${c.CATS.map((x) => tile(x, 'button', `data-act="add" data-cat="${x.id}"`)).join('')}</div>
-  <h2>Сегодня</h2>
-  ${list.length ? rows(list) : `<p class="empty">Сегодня записей ${where()} нет. Выберите категорию, чтобы записать расход.</p>`}`;
+  ${recent.length ? byDays(recent) : `<p class="empty">За неделю записей ${where()} нет. Нажмите «Добавить» или «Вставить».</p>`}`;
 }
 
 const byDays = (list) => [...new Set(list.map((e) => e.date))].map((d) => {
@@ -199,7 +206,7 @@ function limitRows(list, total) {
       const note = x.limit ? (over ? `сверх на ${whole(x.total - x.limit)}` : `из ${whole(x.limit)}`)
         : `${x.total / total < .01 ? 'меньше 1' : Math.round(x.total / total * 100)}%`;
       return `<button class="row entry" data-act="catlimit" data-cat="${x.id}">
-      <span class="badge">${icon(x.icon)}</span>
+      <span class="badge ${kc(x.id)}">${icon(x.icon)}</span>
       <span class="what"><b>${x.name}</b>${bar(x.limit ? x.total / x.limit : x.total / total, over ? 'share over' : 'share')}</span>
       <span class="sum">${money(x.total)}<small${over ? ' class="bad"' : ''}>${note}</small></span></button>`;
     }).join('');
@@ -245,9 +252,20 @@ function viewOverview() {
   const bars = days.map((v, i) => v ? `<rect data-i="${i}" x="${i * step + 1}" width="${step - 2}" y="${H - Math.max(3, v / max * H)}" height="${Math.max(3, v / max * H)}" rx="2"/>` : '').join('');
   const last = days.length;
 
+  // Кольцо: доля каждой категории, цвет закреплён за категорией. Названия и суммы в списке ниже.
+  const R = 80, L = 2 * Math.PI * R;
+  let at = 0;
+  const arcs = c.byCategory(list).map((x) => {
+    const len = x.total / total * L;
+    const arc = `<circle class="${kc(x.id)}" cx="100" cy="100" r="${R}" fill="none" stroke="currentColor" stroke-width="12" stroke-dasharray="${Math.max(len - 3, .5)} ${L}" stroke-dashoffset="${-at}"/>`;
+    at += len;
+    return arc;
+  }).join('');
+
   return `${monthHead('Обзор')}
-  <section class="card">
-    <p class="label">Всего за месяц</p><p class="big">${money(total)}</p>
+  <section class="card donut-card">
+    <div class="donut"><svg viewBox="0 0 200 200" aria-hidden="true">${arcs}</svg>
+      <div class="c"><p class="label">Всего за месяц</p><b>${whole(total)}</b></div></div>
     <p class="label">В среднем ${whole(total / passed)} в день</p>
     ${compare ? `<p class="label">${compare}</p>` : ''}
   </section>
@@ -256,8 +274,7 @@ function viewOverview() {
   <section class="card">
     <p class="label" id="chart-note">Самый дорогой день: ${dateText(`${month}-${String(days.indexOf(max) + 1).padStart(2, '0')}`, { day: 'numeric', month: 'long' })}, ${money(max)}</p>
     <svg id="chart" viewBox="0 0 ${W} ${H + 20}" role="img" aria-label="Расходы по дням. Точные суммы есть на вкладке «История».">
-      <line x1="0" x2="${W}" y1="${H + .5}" y2="${H + .5}"/><g fill="url(#depth)">${bars}</g>
-      <defs><linearGradient id="depth" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${H}"><stop offset="0" stop-color="#1c9069"/><stop offset=".5" stop-color="#128460"/><stop offset="1" stop-color="#0a4a37"/></linearGradient></defs>
+      <line x1="0" x2="${W}" y1="${H + .5}" y2="${H + .5}"/><g>${bars}</g>
       ${[1, 8, 15, 22, last].map((d) => `<text x="${(d - .5) * step}" y="${H + 15}" text-anchor="${d === 1 ? 'start' : d === last ? 'end' : 'middle'}">${d}</text>`).join('')}
     </svg>
   </section>
@@ -287,7 +304,7 @@ function viewPlans() {
   const perMonth = c.CURRENCIES.map((x) => [x.id, c.sum(list.filter((s) => s.active && s.currency === x.id))])
     .filter(([, v]) => v).map(([id, v]) => money(v, id));
   return `${head('Планы')}
-  <div class="h2"><h2>Подписки и платежи</h2><button class="pill" data-act="sub">Добавить</button></div>
+  <div class="h2" id="subs"><h2>Подписки и платежи</h2><button class="pill" data-act="sub">Добавить</button></div>
   ${list.length ? `<div class="group">${list.map((x) => subRow(x, x.active
     ? `Следующее: ${dateText(c.nextCharge(x), { day: 'numeric', month: 'long' }).toLowerCase()}` : 'На паузе')).join('')}</div>
     <p class="hint">В месяц: ${perMonth.join(', ') || 'ничего, все на паузе'}. Расход записывается сам в день списания.</p>`
@@ -299,11 +316,13 @@ function viewPlans() {
 // ---------- копилки ----------
 function goalsBlock() {
   const list = state.goals;
-  return `<div class="h2"><h2>Копилки</h2><button class="pill" data-act="goal">Добавить</button></div>
-  ${list.length ? `<div class="group">${list.map((g) => `<button class="row entry" data-act="goal" data-id="${g.id}">
-    <span class="badge">${icon('piggy-bank')}</span>
-    <span class="what"><b>${esc(g.name)}</b>${bar(g.saved / g.target, 'share')}</span>
-    <span class="sum">${money(g.saved, g.currency)}<small>${g.saved >= g.target ? 'цель достигнута' : `из ${money(g.target, g.currency)}`}</small></span></button>`).join('')}</div>
+  const L = 2 * Math.PI * 19;
+  const ring = (share) => `<svg viewBox="0 0 46 46" aria-hidden="true"><circle class="track" cx="23" cy="23" r="19" fill="none" stroke="currentColor" stroke-width="4"/>
+    <circle class="k-in" cx="23" cy="23" r="19" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-dasharray="${Math.min(1, share) * L} ${L}"/></svg>`;
+  return `<div class="h2" id="goals"><h2>Копилки</h2><button class="pill" data-act="goal">Добавить</button></div>
+  ${list.length ? `<div class="jars">${list.map((g) => `<button class="jar entry" data-act="goal" data-id="${g.id}">
+    ${ring(g.saved / g.target)}<b>${esc(g.name)}</b>
+    <span class="sum">${money(g.saved, g.currency)}</span><small>${g.saved >= g.target ? 'цель достигнута' : `из ${money(g.target, g.currency)}`}</small></button>`).join('')}</div>
     <p class="hint">Отложенное вычитается из баланса доходов на второй карте, но не считается расходом.</p>`
     : `<p class="empty">Например, «Отпуск» на 40 000 ₴. Откладывайте понемногу и смотрите, сколько осталось до цели.</p>`}`;
 }
@@ -498,9 +517,19 @@ function removeSub() {
 const TABS = [
   { id: 'today', name: 'Главная', icon: 'wallet', draw: viewToday },
   { id: 'history', name: 'История', icon: 'clock-counter-clockwise', draw: viewHistory },
-  { id: 'overview', name: 'Обзор', icon: 'chart-bar', draw: viewOverview },
+  { id: 'overview', name: 'Обзор', icon: 'chart-donut', draw: viewOverview },
   { id: 'plans', name: 'Планы', icon: 'calendar-check', draw: viewPlans },
+  { id: 'profile', name: 'Профиль', icon: 'user', draw: viewProfile },
 ];
+
+function applyTheme() {
+  const t = state.settings.theme;
+  if (t === 'dark') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+  const light = t === 'light' || (t === 'auto' && matchMedia('(prefers-color-scheme: light)').matches);
+  document.querySelector('meta[name="theme-color"]').content = light ? '#eef2ef' : '#030504';
+}
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
 
 // Карта, которую листал пользователь, остаётся на месте после записи.
 let cardsX = 0;
@@ -513,9 +542,11 @@ function dots() {
 }
 
 function render() {
+  applyTheme();
   view.innerHTML = TABS.find((t) => t.id === tab).draw();
   const box = view.querySelector('.cards');
   if (box) { box.scrollLeft = cardsX; dots(); }
+  if (tab === 'profile') fillProfile();
   $('tabs').innerHTML = TABS.map((t) =>
     `<button data-act="tab" data-tab="${t.id}" ${t.id === tab ? 'aria-current="page"' : ''}>${icon(t.icon)}<span>${t.name}</span></button>`).join('');
 }
@@ -537,6 +568,7 @@ function openEntry(entry, cat, draft) {
   $('entry-error').textContent = '';
   $('f-hint').hidden = true;
   $('entry-delete').hidden = !entry;
+  saveLabel();
   $('entry').showModal();
   if (from) $('entry-title').focus();
   else $('f-amount').focus(); // внутри касания, иначе iOS не покажет клавиатуру
@@ -600,16 +632,67 @@ $('entry-form').addEventListener('submit', (ev) => {
   toast(`${editing ? 'Изменено' : 'Записано'}: ${c.isIncome(entry) ? '+' : ''}${money(amount)}`);
 });
 
-$('f-amount').addEventListener('input', () => { $('entry-error').textContent = ''; });
+// Кнопка повторяет сумму, чтобы перед записью было видно, что уйдёт в журнал.
+function saveLabel() {
+  const cents = c.parseAmount($('f-amount').value);
+  const word = editing ? 'Сохранить' : 'Записать';
+  $('entry-save').textContent = cents ? `${word} ${money(cents, $('entry-form').elements.currency.value)}` : word;
+}
+$('f-amount').addEventListener('input', () => { $('entry-error').textContent = ''; saveLabel(); });
 $('f-cats').addEventListener('change', () => { $('f-hint').hidden = true; });
 $('f-kinds').addEventListener('change', (ev) => drawCats(ev.target.value, editing && c.isIncome(editing) === (ev.target.value === 'income') ? editing.cat : ''));
-$('f-currencies').addEventListener('change', (ev) => { $('f-currency').textContent = symbol(ev.target.value); });
+$('f-currencies').addEventListener('change', (ev) => { $('f-currency').textContent = symbol(ev.target.value); saveLabel(); });
 
 function removeEntry() {
   const gone = editing;
   if (!saveEntries(state.entries.filter((e) => e.id !== gone.id))) return;
   $('entry').close();
+  $('op').close();
   toast(c.isIncome(gone) ? 'Доход удалён' : 'Расход удалён', () => saveEntries([...state.entries, gone]));
+}
+
+// Цифровые кнопки дописывают сумму: не больше двух знаков после запятой и не длиннее поля.
+$('f-pad').addEventListener('click', (ev) => {
+  const k = ev.target.closest('[data-key]')?.dataset.key;
+  if (!k) return;
+  const f = $('f-amount');
+  let v = f.value;
+  if (k === 'del') v = v.slice(0, -1);
+  else if (k === ',') v = /[,.]/.test(v) ? v : `${v || '0'},`;
+  else if (!/[,.]\d\d$/.test(v) && v.length < f.maxLength) v = v === '0' ? k : v + k;
+  f.value = v;
+  f.dispatchEvent(new Event('input'));
+});
+$('f-pad').querySelector('[data-key="del"]').innerHTML = icon('backspace');
+
+// Карточка операции: что, сколько, когда и сколько уже ушло туда же в этом месяце.
+function openOp(entry) {
+  editing = entry;
+  const cat = c.catOf(entry.cat);
+  const inc = c.isIncome(entry);
+  $('op-icon').innerHTML = icon(cat.icon);
+  $('op-icon').className = `op-icon ${kc(entry.cat)}`;
+  $('op-title').textContent = entry.note || cat.name;
+  $('op-sum').textContent = `${inc ? '+' : '−'}${money(entry.amount, entry.currency)}`;
+  $('op-sum').classList.toggle('in', inc);
+  $('op-when').textContent = dateText(entry.date, { weekday: 'long', day: 'numeric', month: 'long', year: entry.date.slice(0, 4) === today().slice(0, 4) ? undefined : 'numeric' });
+  $('op-rows').innerHTML = [['Категория', cat.name], ['Валюта', c.CURRENCIES.find((x) => x.id === entry.currency).name]]
+    .map(([k, v]) => `<div class="row"><span>${k}</span><span class="val">${v}</span></div>`).join('');
+  const m = entry.date.slice(0, 7);
+  const same = c.ofMonth(state.entries.filter((e) => e.currency === entry.currency && e.cat === entry.cat), m);
+  const lines = [];
+  if (entry.note) {
+    const key = entry.note.toLowerCase();
+    const here = same.filter((e) => e.note.toLowerCase() === key);
+    if (here.length > 1) lines.push(`В «${esc(entry.note)}» за ${monthName(m).toLowerCase()}: ${here.length} раз, ${money(c.sum(here), entry.currency)}.`);
+  }
+  const limit = !inc && state.settings.catLimits[entry.currency]?.[entry.cat];
+  if (limit) lines.push(`На «${cat.name}» потрачено ${Math.round(c.sum(same) / limit * 100)}% лимита.`);
+  $('op-hint').innerHTML = lines.join('<br>');
+  $('op-hint').hidden = !lines.length;
+  $('op-delete').textContent = inc ? 'Удалить доход' : 'Удалить расход';
+  $('op').showModal();
+  $('op-title').focus();
 }
 
 let toastTimer;
@@ -623,34 +706,60 @@ function toast(text, undo) {
 }
 
 // ---------- настройки и копия ----------
-function openSettings() {
-  const { limits, currency, backupAt } = state.settings;
+// ---------- профиль: тема, деньги, копии ----------
+const THEME_NAMES = [['dark', 'Тёмная'], ['light', 'Светлая'], ['auto', 'Как в iPhone']];
+function viewProfile() {
+  const { limits, currency, backupAt, theme } = state.settings;
   const limit = limits[currency];
-  $('s-limit-name').textContent = `Лимит на месяц, ${symbol(currency)}`;
-  $('s-limit').value = limit ? asInput(limit) : '';
-  $('s-currency').innerHTML = currencyOptions();
-  $('s-error').textContent = '';
-  $('s-backup').textContent = `${server.key ? 'Копия файлом нужна, только если хотите хранить её у себя.' : 'Записи хранятся только в этом телефоне. Если удалить приложение, они исчезнут.'} Последняя копия файлом: ${
-    backupAt ? new Intl.DateTimeFormat('ru', { dateStyle: 'long' }).format(backupAt) : 'ещё не сохранялась.'}`;
+  return `<div class="top"><div><h1>Профиль</h1><p>Записей за всё время: ${state.entries.length}</p></div></div>
+  <h2>Тема</h2>
+  <div class="segment" id="s-theme">${THEME_NAMES.map(([id, name]) => `<label><input type="radio" name="theme" class="sr" value="${id}" ${id === theme ? 'checked' : ''}><span>${name}</span></label>`).join('')}</div>
+  <h2>Деньги</h2>
+  <div class="group">
+    <label class="row"><span>Валюта</span><select id="s-currency" data-currency>${currencyOptions()}</select></label>
+    <label class="row"><span>Лимит на месяц, ${symbol(currency)}</span><input id="s-limit" inputmode="decimal" placeholder="Без лимита" maxlength="14" enterkeyhint="done" aria-describedby="s-error" value="${limit ? asInput(limit) : ''}"></label>
+  </div>
+  <p id="s-error" class="error" role="alert"></p>
+  <p class="hint">У каждой валюты свои записи и свой лимит. Суммы не пересчитываются. Лимиты по категориям задаются в «Обзоре».</p>
+  <h2>Копия на сервере</h2>
+  <div class="group" id="s-server"></div>
+  <p class="hint" id="s-server-note"></p>
+  <h2>Копия файлом</h2>
+  <div class="group">
+    <button type="button" class="row link" data-act="backup">Сохранить копию</button>
+    <label class="row link">Восстановить из копии<input type="file" id="s-restore" class="sr" accept=".json,application/json"></label>
+    <button type="button" class="row link" data-act="csv">Выгрузить таблицу CSV</button>
+  </div>
+  <p class="hint">${server.key ? 'Копия файлом нужна, только если хотите хранить её у себя.' : 'Записи хранятся только в этом телефоне. Если удалить приложение, они исчезнут.'} Последняя копия файлом: ${
+    backupAt ? new Intl.DateTimeFormat('ru', { dateStyle: 'long' }).format(backupAt) : 'ещё не сохранялась.'}</p>
+  <button type="button" class="danger" data-act="wipe">Удалить все данные</button>
+  <p class="hint version" id="s-version"></p>`;
+}
+// Части профиля, которые зависят от сервера и кэша, дорисовываются после разметки.
+function fillProfile() {
   serverBlock();
   caches.keys().then((keys) => {
     const v = keys.filter((k) => k.startsWith('traty-')).map((k) => Number(k.slice(6))).sort((a, b) => b - a)[0];
-    $('s-version').textContent = v ? `MyPay, версия ${v}` : '';
+    if ($('s-version')) $('s-version').textContent = v ? `MyPay, версия ${v}` : '';
   }).catch(() => {});
-  if (!$('settings').open) $('settings').showModal();
 }
 
-$('s-limit').addEventListener('input', (ev) => {
-  const text = ev.target.value.trim();
-  const limit = text ? c.parseAmount(text) : 0;
-  $('s-error').textContent = limit === null ? 'Лимит не сохранён: введите число больше нуля или оставьте поле пустым' : '';
-  if (limit !== null) saveSettings({ limits: { ...state.settings.limits, [state.settings.currency]: limit } });
+// Лимит сохраняется по окончании ввода: сохранение перерисовывает экран.
+view.addEventListener('change', (ev) => {
+  if (ev.target.id === 's-limit') {
+    const text = ev.target.value.trim();
+    const limit = text ? c.parseAmount(text) : 0;
+    if (limit === null) { $('s-error').textContent = 'Лимит не сохранён: введите число больше нуля или оставьте поле пустым'; return; }
+    saveSettings({ limits: { ...state.settings.limits, [state.settings.currency]: limit } });
+    toast(limit ? `Лимит на месяц: ${money(limit)}` : 'Лимит убран');
+  }
+  if (ev.target.name === 'theme') saveSettings({ theme: ev.target.value });
 });
 document.addEventListener('change', (ev) => {
   if (!ev.target.matches('[data-currency]')) return;
+  const id = ev.target.id;
   saveSettings({ currency: ev.target.value });
-  if ($('settings').open) openSettings();
-  else $('cur').focus(); // экран перерисован, фокус возвращается на место
+  $(id)?.focus(); // экран перерисован, фокус возвращается на место
 });
 
 async function shareFile(name, type, text) {
@@ -670,7 +779,7 @@ async function shareFile(name, type, text) {
 const snapshot = (space) => JSON.stringify({ app: 'mypay', entries: state.entries, subs: state.subs, goals: state.goals, debts: state.debts, settings: state.settings }, null, space);
 
 async function backup() {
-  if (await shareFile(`mypay-${today()}.json`, 'application/json', snapshot(1))) { saveSettings({ backupAt: Date.now() }); openSettings(); }
+  if (await shareFile(`mypay-${today()}.json`, 'application/json', snapshot(1))) saveSettings({ backupAt: Date.now() });
 }
 
 // Копия из файла или с сервера добавляется к тому, что есть: ничего не стирается.
@@ -688,7 +797,8 @@ function mergeBackup(data) {
 }
 const isBackup = (data) => ['traty', 'mypay'].includes(data?.app) && Array.isArray(data.entries);
 
-$('s-restore').addEventListener('change', async (ev) => {
+view.addEventListener('change', async (ev) => {
+  if (ev.target.id !== 's-restore') return;
   const file = ev.target.files[0];
   ev.target.value = '';
   if (!file) return;
@@ -701,9 +811,7 @@ $('s-restore').addEventListener('change', async (ev) => {
     return;
   }
   const text = mergeBackup(data);
-  if (!text) return;
-  $('settings').close();
-  toast(text);
+  if (text) toast(text);
 });
 
 // ---------- сервер: копия и уведомления ----------
@@ -718,7 +826,7 @@ function saveServer(patch) {
   server = patch ? { ...server, ...patch } : {};
   if (patch) localStorage.setItem(SERVER, JSON.stringify(server));
   else localStorage.removeItem(SERVER);
-  if ($('settings').open) serverBlock();
+  if ($('s-server')) serverBlock();
 }
 const b64u = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (ch) => ch.charCodeAt(0));
@@ -860,7 +968,6 @@ async function serverOff() {
 function wipe() {
   if (!confirm(`Удалить все записи (${state.entries.length}) и настройки? Вернуть их можно будет только из резервной копии.`)) return;
   if (!commit({ entries: [], ...lists(), settings: c.cleanSettings() })) return;
-  $('settings').close();
   toast('Все данные удалены');
 }
 
@@ -872,7 +979,9 @@ const ACTS = {
   edit: (b) => openEntry(state.entries.find((e) => e.id === b.dataset.id)),
   paste: pastePayment,
   delete: removeEntry,
-  settings: openSettings,
+  op: (b) => openOp(state.entries.find((e) => e.id === b.dataset.id)),
+  opedit: () => { $('op').close(); openEntry(editing); },
+  go: (b) => { ACTS.tab(b); document.getElementById(b.dataset.to)?.scrollIntoView(); },
   close: (b) => b.closest('dialog').close(),
   backup,
   csv: () => shareFile(`mypay-${today()}.csv`, 'text/csv', c.toCsv(state.entries)),
@@ -922,7 +1031,6 @@ view.addEventListener('input', (ev) => {
   $('hist').innerHTML = historyList();
 });
 
-$('plus').innerHTML = icon('plus');
 chargeDue();
 render();
 sync();
