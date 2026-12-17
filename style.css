@@ -176,3 +176,4 @@ dialog::backdrop { background: rgba(50,26,12,.45); }
 .row.link:disabled { color: var(--sec); cursor: default; }
 .wide { width: 100%; margin-top: 14px; }
 #key-text { text-align: left; font: 600 max(16px, .95rem) ui-monospace, "SF Mono", monospace; user-select: all; -webkit-user-select: all; }
+.version { text-align: center; margin-top: 18px; }

@@ -633,6 +633,10 @@ function openSettings() {
   $('s-backup').textContent = `${server.key ? 'Копия файлом нужна, только если хотите хранить её у себя.' : 'Записи хранятся только в этом телефоне. Если удалить приложение, они исчезнут.'} Последняя копия файлом: ${
     backupAt ? new Intl.DateTimeFormat('ru', { dateStyle: 'long' }).format(backupAt) : 'ещё не сохранялась.'}`;
   serverBlock();
+  caches.keys().then((keys) => {
+    const v = keys.filter((k) => k.startsWith('traty-')).map((k) => Number(k.slice(6))).sort((a, b) => b - a)[0];
+    $('s-version').textContent = v ? `MyPay, версия ${v}` : '';
+  }).catch(() => {});
   if (!$('settings').open) $('settings').showModal();
 }
 
@@ -927,5 +931,8 @@ if (navigator.serviceWorker) {
   if (navigator.serviceWorker.controller) {
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (!document.querySelector('dialog[open]')) location.reload(); });
   }
-  navigator.serviceWorker.register('./sw.js');
+  // Приложение с экрана «Домой» на iOS часто не перезапускается, а возвращается из фона: проверяем обновление при каждом возврате.
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  });
 }

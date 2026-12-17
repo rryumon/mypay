@@ -1,5 +1,5 @@
 // Меняйте VERSION при каждой правке файлов: иначе телефон продолжит показывать старую версию.
-const VERSION = 'traty-11';
+const VERSION = 'traty-12';
 const FILES = ['./', './style.css', './app.js', './core.js', './icons.js', './manifest.webmanifest', './malachite.jpg',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
