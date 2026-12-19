@@ -111,6 +111,29 @@ try {
   await fetch(`${API}/__scheduled?cron=0+*+*+*+*`); await new Promise((res) => setTimeout(res, 1500));
   const subs = execFileSync('npx', ['wrangler', 'd1', 'execute', 'mypay', '--local', '--json', '--command', 'SELECT count(*) AS n FROM push'], { env: cfg }).toString();
   assert.equal(JSON.parse(subs)[0].results[0].n, 0);
+  // ящик Быстрой команды: отдельный ключ только добавляет
+  const add = newKey();
+  assert.equal((await call('POST', '/api/add', { key: add, body: { amount: '₴1' } })).status, 401);
+  assert.equal((await call('PUT', '/api/inbox-key', { key: other, body: { key: add } })).status, 401);
+  assert.equal((await call('PUT', '/api/inbox-key', { key, body: { key } })).status, 400);
+  assert.equal((await call('PUT', '/api/inbox-key', { key, body: { key: add } })).status, 200);
+  assert.equal((await call('POST', '/api/add', { key: add, body: { amount: '₴320,50', cat: 'Кафе', note: 'Aroma', extra: 'x' } })).status, 201);
+  assert.equal((await call('POST', '/api/add', { key: add, body: 'not json' })).status, 400);
+  assert.equal((await call('POST', '/api/add', { key: add, body: [1] })).status, 400);
+  assert.equal((await call('GET', '/api/inbox', { key: add })).status, 401);
+  assert.equal((await call('GET', '/api/backup', { key: add })).status, 401);
+  await call('POST', '/api/add', { key: add, body: { amount: 99 } });
+  let box = await (await call('GET', '/api/inbox', { key })).json();
+  assert.equal(box.items.length, 2);
+  assert.deepEqual(box.items[0].data, { amount: '₴320,50', cat: 'Кафе', note: 'Aroma' });
+  assert.equal(box.items[1].data.amount, '99');
+  assert.equal((await call('DELETE', '/api/inbox?upto=' + box.items[0].id, { key })).status, 200);
+  box = await (await call('GET', '/api/inbox', { key })).json();
+  assert.equal(box.items.length, 1);
+  const add2 = newKey();
+  await call('PUT', '/api/inbox-key', { key, body: { key: add2 } });
+  assert.equal((await call('POST', '/api/add', { key: add, body: { amount: '1' } })).status, 401, 'старый ключ команды отключён');
+  assert.equal((await call('POST', '/api/add', { key: add2, body: { amount: '1' } })).status, 201);
   console.log('API ok');
 } catch (e) {
   console.error('FAIL', e, '\n', log.slice(-3000)); process.exitCode = 1;

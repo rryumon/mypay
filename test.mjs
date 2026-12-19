@@ -145,3 +145,18 @@ test('напоминания: за день до списания в 10:00, то
   assert.equal(c.reminders([{ ...sub, day: 31, done: '2027-01' }], now, fmt)[0].tag, 's1-2027-02');
   assert.equal(new Date(c.reminders([{ ...sub, day: 31, done: '2027-01' }], now, fmt)[0].at).getDate(), 27);
 });
+
+test('запись из Быстрой команды: сумма из Wallet, категория по названию или по магазину', () => {
+  const at = new Date(2026, 11, 19, 14, 30).getTime();
+  const one = (data, list = []) => c.fromInbox({ id: 7, at, data }, list, 'UAH');
+  assert.deepEqual(one({ amount: '₴320,50', cat: 'Кафе', note: ' Aroma Kava ' }),
+    { id: 'inbox-7', ts: at, amount: 32050, note: 'Aroma Kava', currency: 'UAH', cat: 'cafe', date: '2026-12-19' });
+  assert.equal(one({ amount: '4,20 €', cat: 'food' }).currency, 'EUR');
+  assert.equal(one({ amount: 99 }).amount, 9900);
+  assert.equal(one({ amount: '100', cat: '', note: 'SILPO 12' }, [e('a', 1, '2026-12-01', 'home', 'Silpo Kyiv')]).cat, 'home');
+  assert.equal(one({ amount: '100', cat: 'Зарплата' }).cat, 'other'); // доход командой не пишется
+  for (const bad of [{ amount: '' }, { amount: 'abc' }, { amount: '5 ¥' }, null]) assert.equal(one(bad), null, JSON.stringify(bad));
+  assert.equal(c.fromInbox({ id: 'x', at, data: { amount: '1' } }, []), null);
+  // запись проходит ту же проверку, что и копия
+  assert.equal(c.mergeEntries([], [one({ amount: '₴1' })], 'UAH').added, 1);
+});

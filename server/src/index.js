@@ -4,6 +4,7 @@ import { sendPush } from './webpush.js';
 const MAX_BACKUP = 1_900_000; // строка D1 не больше 2 МБ
 const KEEP = 30;
 const DAY = 86_400_000;
+const INBOX_MAX = 300; // ящик Быстрой команды, если приложение долго не открывали
 
 async function sha256(text) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -33,6 +34,20 @@ export default {
     if (!/^[A-Za-z0-9_-]{43}$/.test(key)) return json({ error: 'key' }, 401);
     const hash = await sha256(key);
 
+    if (route === 'POST /api/add') {
+      // Быстрая команда после оплаты. Её ключ умеет только добавлять в ящик: копии он не читает.
+      if (!(await env.DB.prepare('SELECT 1 FROM inbox_key WHERE hash = ?').bind(hash).first())) return json({ error: 'key' }, 401);
+      const text = await req.text();
+      let d;
+      try { d = JSON.parse(text); } catch { return json({ error: 'json' }, 400); }
+      if (text.length > 1000 || !d || typeof d !== 'object' || Array.isArray(d)) return json({ error: 'json' }, 400);
+      const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM inbox').first();
+      if (n >= INBOX_MAX) return json({ error: 'full' }, 429);
+      const data = JSON.stringify({ amount: String(d.amount ?? '').slice(0, 40), cat: String(d.cat ?? '').slice(0, 40), note: String(d.note ?? '').slice(0, 120) });
+      await env.DB.prepare('INSERT INTO inbox (at, data) VALUES (?, ?)').bind(Date.now(), data).run();
+      return json({ ok: true }, 201);
+    }
+
     if (route === 'POST /api/register') {
       // Первый ключ становится единственным: чужой не займёт хранилище.
       const r = await env.DB.prepare('INSERT INTO owner (id, hash) SELECT 1, ? WHERE NOT EXISTS (SELECT 1 FROM owner)').bind(hash).run();
@@ -58,6 +73,25 @@ export default {
       const row = await env.DB.prepare('SELECT at, data FROM backups ORDER BY id DESC LIMIT 1').first();
       if (!row) return json({ at: null });
       return new Response(`{"at":${row.at},"data":${row.data}}`, { headers: { 'content-type': 'application/json', ...cors } });
+    }
+    if (route === 'PUT /api/inbox-key') {
+      // Новый ключ команды заменяет старый: старая команда перестаёт работать.
+      let body;
+      try { body = await req.json(); } catch { return json({ error: 'json' }, 400); }
+      if (!/^[A-Za-z0-9_-]{43}$/.test(body?.key ?? '') || body.key === key) return json({ error: 'key' }, 400);
+      await env.DB.prepare('INSERT OR REPLACE INTO inbox_key (id, hash) VALUES (1, ?)').bind(await sha256(body.key)).run();
+      return json({ ok: true });
+    }
+    if (route === 'GET /api/inbox') {
+      const rows = (await env.DB.prepare('SELECT id, at, data FROM inbox ORDER BY id LIMIT ?').bind(INBOX_MAX).all()).results;
+      return json({ items: rows.map((r) => ({ id: r.id, at: r.at, data: JSON.parse(r.data) })) });
+    }
+    if (route === 'DELETE /api/inbox') {
+      // Телефон удаляет только то, что уже записал: присланное в это время останется.
+      const upto = Number(new URL(req.url).searchParams.get('upto'));
+      if (!Number.isSafeInteger(upto)) return json({ error: 'upto' }, 400);
+      await env.DB.prepare('DELETE FROM inbox WHERE id <= ?').bind(upto).run();
+      return json({ ok: true });
     }
     if (route === 'PUT /api/schedule') {
       let list;

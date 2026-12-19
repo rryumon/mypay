@@ -854,6 +854,7 @@ async function sync() {
   syncing = true;
   clearTimeout(syncTimer);
   try {
+    await pullInbox();
     const { at } = await api('PUT', '/api/backup', snapshot());
     await api('PUT', '/api/schedule', c.reminders(state.subs, Date.now(), money));
     saveServer({ at, failed: false });
@@ -862,6 +863,26 @@ async function sync() {
   } finally {
     syncing = false;
   }
+}
+
+// Покупки, которые Быстрая команда прислала после оплаты. С сервера стираются только записанные.
+async function pullInbox() {
+  const { items } = await api('GET', '/api/inbox');
+  if (!items.length) return;
+  const got = items.map((x) => c.fromInbox(x, state.entries, state.settings.currency)).filter(Boolean);
+  const { entries, added } = c.mergeEntries(state.entries, got, state.settings.currency);
+  if (added && !commit({ ...state, entries })) return;
+  await api('DELETE', `/api/inbox?upto=${items.at(-1).id}`);
+  if (added) toast(`Из Apple Pay: ${got.map((e) => `${e.note || c.catOf(e.cat).name} ${money(e.amount, e.currency)}`).join(', ')}`);
+}
+
+// Ключ для команды умеет только добавлять покупки. Новый ключ отключает прежний.
+async function inboxKey() {
+  if (server.addKey && !confirm('Сделать новый ключ? Команда со старым ключом перестанет записывать покупки.')) return;
+  const key = b64u(crypto.getRandomValues(new Uint8Array(32)));
+  try { await api('PUT', '/api/inbox-key', { key }); } catch { return offline(); }
+  saveServer({ addKey: key });
+  showKey(key, 'Ключ для команды', 'Вставьте ключ в Быструю команду, в заголовок Authorization после слова Bearer. Этот ключ умеет только добавлять покупки: записи по нему не прочитать.');
 }
 
 function serverBlock() {
@@ -878,6 +899,7 @@ function serverBlock() {
       ? '<button type="button" class="row link" data-act="srvpushoff">Выключить уведомления</button>'
       : `<button type="button" class="row link" data-act="srvpush" ${installed ? '' : 'disabled'}>Включить уведомления</button>`}
     <button type="button" class="row link" data-act="srvkey">Показать ключ</button>
+    <button type="button" class="row link" data-act="srvadd">${server.addKey ? 'Новый ключ для команды Apple Pay' : 'Ключ для команды Apple Pay'}</button>
     <button type="button" class="row link" data-act="srvoff">Отключить на этом телефоне</button>`
     : `<button type="button" class="row link" data-act="srvon">Включить копию на сервере</button>
     <button type="button" class="row link" data-act="srvrestore">Восстановить с сервера по ключу</button>`;
@@ -888,12 +910,15 @@ function serverBlock() {
       server.push ? ' Уведомления приходят за день до списания подписки.' : ''}`;
 }
 
-function showKey() {
-  $('key-text').value = server.key;
+const KEY_HINT = $('key-hint').textContent;
+function showKey(key = server.key, title = 'Ключ копии', hint = KEY_HINT) {
+  $('key-text').value = key;
+  $('key-title').textContent = title;
+  $('key-hint').textContent = hint;
   $('srvkey').showModal();
 }
 $('key-copy').addEventListener('click', async () => {
-  try { await navigator.clipboard.writeText(server.key); toast('Ключ скопирован'); }
+  try { await navigator.clipboard.writeText($('key-text').value); toast('Ключ скопирован'); }
   catch { $('key-text').select(); toast('Не удалось скопировать: выделите ключ и скопируйте вручную'); }
 });
 
@@ -997,7 +1022,8 @@ const ACTS = {
   srvon: serverOn,
   srvrestore: serverRestore,
   srvsync: () => sync().then(() => toast(server.failed ? 'Не удалось отправить копию. Проверьте связь' : 'Копия отправлена')),
-  srvkey: showKey,
+  srvkey: () => showKey(),
+  srvadd: inboxKey,
   srvpush: pushOn,
   srvpushoff: () => pushOff(false),
   srvoff: serverOff,

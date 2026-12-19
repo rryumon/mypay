@@ -62,6 +62,26 @@ export function parsePayment(text) {
   return amount && { amount, currency: SIGNS[sign], note: second.trim().slice(0, 120) };
 }
 
+// Запись из ящика на сервере, её прислала Быстрая команда после оплаты.
+// amount: текст как в Wallet («₴320,00», «4,20 €») или число; cat: название или id категории.
+// Пустая или неизвестная категория берётся по прошлой трате в этом магазине.
+export function fromInbox(item, entries, currency = 'UAH') {
+  const d = item?.data;
+  if (!Number.isSafeInteger(item?.id) || !Number.isSafeInteger(item?.at) || !d || typeof d !== 'object') return null;
+  const note = typeof d.note === 'string' ? d.note.trim().slice(0, 120) : '';
+  const pay = parsePayment(String(d.amount ?? '').trim());
+  if (!pay || pay.unknown !== undefined) return null;
+  const want = String(d.cat ?? '').trim().toLowerCase();
+  const found = CATS.find((x) => x.id === want || x.name.toLowerCase() === want);
+  const at = new Date(item.at);
+  return {
+    id: `inbox-${item.id}`, ts: item.at, amount: pay.amount, note,
+    currency: pay.currency ?? currency,
+    cat: found?.id ?? (rememberCat(entries, note) || 'other'),
+    date: isoDate(at),
+  };
+}
+
 // Слова магазина без номеров и знаков: «SILPO 123, KYIV» даёт silpo kyiv.
 const words = (s) => String(s).toLowerCase().match(/\p{L}{2,}/gu) ?? [];
 // Категория прошлой траты в этом магазине: больше совпавших первых слов, при равенстве самая свежая.
